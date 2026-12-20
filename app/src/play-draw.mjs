@@ -11,6 +11,7 @@ const REEL_CELL = 18;
 
 let dog;
 let cabinet;
+const brokenFaces = new Map();
 let ring;
 let reels;
 
@@ -224,6 +225,21 @@ function winSparks(ctx, { round, time, opacity }) {
   }
 }
 
+function impactStreaks(ctx, { recoil, opacity }) {
+  if (recoil < 0 || recoil >= 0.17) return;
+  const k = recoil / 0.17;
+  ctx.save();
+  ctx.translate(CABINET_X + 16, 89);
+  ctx.globalAlpha = opacity * (1 - k) ** 2;
+  for (let i = 0; i < 13; i++) {
+    ctx.rotate(Math.PI * 2 / 13);
+    const start = 10 + k * 48;
+    const end = start + (15 + hash(i, 7) * 29) * (1 - k);
+    solid(ctx, i % 3 ? '#fff5d5' : GOLD, [[start, -3], [end, 0], [start, 3]]);
+  }
+  ctx.restore();
+}
+
 function flyingGlass(ctx, { recoil, opacity }) {
   if (recoil < 0 || recoil > 1.45) return;
   const gravity = 425;
@@ -240,7 +256,7 @@ function flyingGlass(ctx, { recoil, opacity }) {
     ctx.globalAlpha = opacity * (1 - ease(seg(recoil, 0.85, 1.45)));
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
-    ctx.rotate(i + recoil * (i % 5 + 1));
+    ctx.rotate(i + Math.min(recoil, landing + 120 / gravity) * (i % 5 + 1));
     solid(ctx, i % 3 ? '#b2c7c6' : '#4f515b', [[0, 0], [size, 1], [size * 0.48, size]]);
     solid(ctx, '#e5e3cf', [[0, 0], [size * 0.48, size], [size * 0.16, size * 0.76]]);
     ctx.restore();
@@ -250,8 +266,8 @@ function flyingGlass(ctx, { recoil, opacity }) {
 function landingDebris(ctx, { crash, travel, opacity }) {
   if (crash < 0 || crash > 0.85) return;
   const centre = CABINET_X + CABINET_WIDTH / 2 + travel;
-  for (let i = 0; i < 49; i++) {
-    const velocity = 55 + hash(i, 13) * 142;
+  for (let i = 0; i < 26; i++) {
+    const velocity = 34 + hash(i, 13) * 115;
     const airTime = velocity / 245;
     const flight = Math.min(crash, airTime);
     const dx = (hash(i, 12) - 0.34) * 155;
@@ -272,29 +288,35 @@ function landingDebris(ctx, { crash, travel, opacity }) {
 }
 
 const WRECK_PIECES = [
-  { x: 45, y: 142, dx: 61, rise: 30, spin: 1.4,
-    mask: [[0, 114], [28, 119], [52, 110], [88, 116], [88, 167], [0, 167]] },
-  { x: 42, y: 91, dx: 22, rise: 23, spin: -1.7,
-    mask: [[-22, 63], [14, 64], [39, 58], [65, 63], [88, 67], [88, 116], [52, 110], [28, 119], [-22, 114]] },
-  { x: 21, y: 32, dx: -61, rise: 36, spin: 2.0,
-    mask: [[-22, 0], [36, 0], [36, 19], [45, 40], [39, 58], [14, 64], [-22, 63]] },
-  { x: 66, y: 28, dx: -20, rise: 18, spin: -1.6,
-    mask: [[36, 0], [88, 0], [88, 67], [65, 63], [39, 58], [45, 40], [36, 19]] },
+  { x: 45, y: 142, dx: 55, rise: 15, spin: 0.48, delay: 0.025, duration: 0.38,
+    mask: [[0, 114], [28, 119], [52, 110], [88, 116], [88, 149], [71, 157], [52, 157], [52, 167], [32, 167], [32, 157], [0, 157]] },
+  { x: 42, y: 91, dx: 9, rise: 6, spin: -0.28, delay: 0.06, duration: 0.28,
+    mask: [[4, 63], [14, 64], [39, 58], [65, 63], [88, 67], [88, 116], [52, 110], [28, 119], [4, 114]] },
+  { x: 21, y: 32, dx: -62, rise: 9, spin: 1.34, delay: 0.1, duration: 0.44,
+    mask: [[0, 0], [36, 0], [36, 19], [45, 40], [39, 58], [14, 64], [4, 63], [-14, 96], [-26, 96], [-26, 80], [0, 50]] },
+  { x: 66, y: 28, dx: -12, rise: 4, spin: -0.35, delay: 0, duration: 0.21,
+    mask: [[36, 0], [72, 0], [88, 10], [88, 67], [65, 63], [39, 58], [45, 40], [36, 19]] },
 ];
 
 function wreckPosition(piece, state) {
   const { crash, angle, centreY, travel } = state;
   const a = Math.cos(angle), b = Math.sin(angle);
   const x = piece.x - CABINET_WIDTH / 2, y = piece.y - CABINET_HEIGHT / 2;
-  const settle = 1 - (1 - seg(crash, 0, 0.94)) ** 2;
-  const rotation = -angle + piece.spin * settle;
+  const elapsed = Math.max(0, crash - piece.delay);
+  const fall = seg(elapsed, 0, piece.duration);
+  const settle = 1 - (1 - seg(elapsed, 0, piece.duration * 1.8)) ** 2;
+  const rebound = bumpFlight(elapsed - piece.duration, piece.duration * 0.4);
+  const rotation = -angle + piece.spin * (ease(fall) + 0.095 * rebound);
   const rotationCos = Math.cos(rotation), rotationSin = Math.sin(rotation);
-  const support = Math.max(...piece.mask.map(([px, py]) => -(px - piece.x) * rotationSin - (py - piece.y) * rotationCos));
+  let support = 0;
+  for (const [px, py] of piece.mask) {
+    support = Math.max(support, (piece.x - px) * rotationSin + (piece.y - py) * rotationCos);
+  }
   const exitHeight = -x * b + y * a + centreY;
-  const bounce = piece.rise * bumpFlight(crash, 0.48) + 6 * bumpFlight(crash - 0.48, 0.25);
+  const bounce = piece.rise * (4 * fall * (1 - fall) + 0.12 * rebound);
   return {
     x: CABINET_X + CABINET_WIDTH / 2 + travel + x * a + y * b + piece.dx * settle,
-    y: Math.max(support, lerp(exitHeight, support, settle)) + bounce,
+    y: Math.max(support, lerp(exitHeight, support, fall * fall) + bounce),
     rotation,
   };
 }
@@ -305,15 +327,36 @@ const bumpFlight = (time, duration) => {
 };
 
 function drawWreck(ctx, state) {
+  // The unlit face is static. Reuse its four clipped sections for every frame of the collapse.
+  const margin = 26;
+  if (!brokenFaces.has(state.side)) {
+    brokenFaces.set(state.side, bitmap(CABINET_WIDTH + margin, CABINET_HEIGHT, (g) => {
+      g.translate(margin, 0);
+      drawCabinetFace(g, state);
+      // Expose torn edges only where there is metal behind the fracture.
+      g.globalCompositeOperation = 'source-atop';
+      for (const piece of WRECK_PIECES) {
+        polygon(g, piece.mask);
+        g.strokeStyle = '#362c2b';
+        g.lineWidth = 3;
+        g.stroke();
+        g.strokeStyle = '#c9ab82';
+        g.lineWidth = 1;
+        g.stroke();
+      }
+    }));
+  }
+  const face = brokenFaces.get(state.side);
   for (const piece of WRECK_PIECES) {
     const { x, y, rotation } = wreckPosition(piece, state);
     ctx.save();
+    rect(ctx, 'rgba(25,19,23,0.28)', x - 24, 0, 48, 3);
     ctx.translate(x, y);
     ctx.rotate(rotation);
     ctx.translate(-piece.x, -piece.y);
     polygon(ctx, piece.mask);
     ctx.clip();
-    drawCabinetFace(ctx, state);
+    sprite(ctx, face, -margin, 0);
     ctx.restore();
   }
 }
@@ -328,8 +371,8 @@ function drawCabinetFace(ctx, state) {
     rect(ctx, '#f1d19d', 13, 83, 2, 4);
     rect(ctx, '#f1d19d', 66, 83, 2, 4);
   }
-  const leverX = Math.round(-15 + (20 + 4 * state.grip) * state.pull);
-  const leverY = Math.round(108 - (17 + 4 * state.grip) * state.pull);
+  const leverX = Math.round(-20 + (17 + 4 * state.grip) * state.pull);
+  const leverY = Math.round(88 - (13 + 4 * state.grip) * state.pull);
   rect(ctx, '#3b3132', 1, 53, 9, 8);
   solid(ctx, '#c1ac96', [[4, 55], [7, 57], [leverX + 1, leverY], [leverX - 2, leverY - 1]]);
   rect(ctx, '#682d36', leverX - 5, leverY - 4, 10, 10);
@@ -366,6 +409,7 @@ export function drawSlots(ctx, state) {
     ctx.restore();
   }
   winSparks(ctx, state);
+  impactStreaks(ctx, state);
   flyingGlass(ctx, state);
   landingDebris(ctx, state);
   ctx.restore();
@@ -373,9 +417,8 @@ export function drawSlots(ctx, state) {
 
 const RING_HEIGHT = 68;
 const RING_CY = 35;
-const DOUGH = rgb(0.82, 0.58, 0.32);
-const ICING = rgb(0.50, 0.20, 0.16);
-const SPRINKLES = ['#d3a24c', '#617d93', '#667e60', '#c86550', '#d5b79a'];
+const VINYL = rgb(1, 0.34, 0.1);
+const SAFETY_BAND = rgb(1, 0.98, 0.88);
 
 function ringSurface(ctx) {
   const radius = FLOAT.radius;
@@ -383,45 +426,33 @@ function ringSurface(ctx) {
     for (let x = 0; x < radius * 2; x++) {
       const dx = x - radius, dy = y - RING_CY;
       const outer = Math.hypot(dx / radius, dy / (dy < 0 ? 33 : 25));
-      const hole = Math.hypot(dx / 40, (dy - 4) / 12);
-      const bite = Math.min(...[[-69, 13, 10], [-66, 10, 7], [-68, 3, 7]]
-        .map(([bx, by, br]) => Math.hypot(dx - bx, (dy - by) * 1.2) - br));
-      if (outer > 1 || hole < 1 || bite < 0) continue;
-      const frostingEdge = -23 - 2.6 * Math.sin(dx * 0.15) - 2 * Math.sin(dx * 0.29 + 1.1);
-      const iced = dy > frostingEdge && outer < (dy > 0 ? 0.98 : 0.94) && hole > 1.08 && bite > 1;
+      const hole = Math.hypot(dx / 41, (dy - 4) / 12);
+      if (outer > 1 || hole < 1) continue;
+      const angle = Math.atan2((dy - 4) * 2.9, dx);
+      const band = Math.abs(Math.cos(angle * 2));
       const edge = Math.min((1 - outer) * 34, (hole - 1) * 13);
-      const bevel = Math.min(1, edge / 5);
-      const seam = dy < 0 && outer > 0.94 && outer < 0.977;
-      const highlight = 0.33 * Math.exp(-(((dx + 34) / 18) ** 2 + ((dy + 14 + dx * 0.061) / 3.4) ** 2));
-      const rim = 0.22 * Math.exp(-(((dx - 41) / 15) ** 2 + ((dy - 14) / 3.8) ** 2));
-      const light = 0.58 + 0.29 * bevel + 0.18 * (dy / 30) + highlight + rim + (seam ? 0.14 : 0);
-      rect(ctx, tone(iced ? ICING : DOUGH, light, 0.042 * grain(x, y, 9)).css, x, y, 1, 1);
+      const bevel = Math.min(1, edge / 6);
+      const seam = dy < 0 && outer > 0.93 && outer < 0.97;
+      const shine = Math.exp(-(((outer - 0.79) / 0.056) ** 2)) * (0.5 - dx / 150);
+      const light = 0.57 + 0.37 * bevel + 0.14 * dy / 30 + (seam ? 0.24 : 0);
+      const color = band < 0.41 ? SAFETY_BAND : VINYL;
+      rect(ctx, tone(color, light, 0.028 * grain(x, y, 9) + 0.43 * shine).css, x, y, 1, 1);
     }
   }
-  for (let i = 0; i < 30; i++) {
-    const angle = i * Math.PI * 2 / 30 + (hash(i, 8) - 0.5) * 0.14;
-    const x = Math.round(radius + (51 + 7 * hash(i, 4)) * Math.cos(angle));
-    const y = Math.round(RING_CY + (Math.sin(angle) > 0 ? 20 : 18) * Math.sin(angle));
-    if (x < 15 && y > RING_CY) continue;
-    const slope = Math.round(4 * grain(i, 5));
-    solid(ctx, '#513632', [[x - 3, y - 2], [x - 3, y], [x + 3, y + slope + 1], [x + 3, y + slope - 1]]);
-    solid(ctx, SPRINKLES[i % SPRINKLES.length],
-      [[x - 3, y], [x - 2, y + 2], [x + 3, y + slope + 2], [x + 3, y + slope]]);
-  }
-  rect(ctx, '#684d3b', 112, 9, 9, 5);
-  rect(ctx, '#b88a56', 113, 11, 7, 3);
-  rect(ctx, '#d4ae70', 115, 13, 4, 2);
+  rect(ctx, '#94311e', 110, 12, 9, 5);
+  rect(ctx, '#ffd4ad', 111, 14, 7, 3);
+  rect(ctx, '#e66927', 113, 15, 3, 3);
 }
 
 export function drawFloat(ctx, state, front) {
-  if (state.opacity <= 0 || state.inFront && !front) return;
+  if (state.opacity <= 0 || (state.inFront && !front) || (state.behind && front)) return;
   ring ??= bitmap(FLOAT.radius * 2, RING_HEIGHT, ringSurface);
   ctx.save();
   ctx.globalAlpha = state.opacity;
   ctx.translate(60 + state.x, state.y);
   ctx.rotate(state.spin);
   ctx.scale(state.sx, state.sy);
-  if (!state.inFront) {
+  if (!state.inFront && !state.behind) {
     ctx.beginPath();
     const split = 4;
     ctx.rect(-FLOAT.radius, front ? -RING_CY : split, FLOAT.radius * 2,

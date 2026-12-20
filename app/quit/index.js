@@ -19,7 +19,7 @@ class QuitDialog {
     });
   }
 
-  open() {
+  open(subtitles = false) {
     if (this.window) { this.window.focus(); return; }
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     this.window = new BrowserWindow({
@@ -37,7 +37,7 @@ class QuitDialog {
       this.window.focus();
     });
     this.window.on('closed', () => { this.window = null; });
-    this.window.loadFile(path.join(__dirname, 'quit.html'));
+    this.window.loadFile(path.join(__dirname, 'quit.html'), { query: { subtitles: String(subtitles) } });
   }
 
   close() {

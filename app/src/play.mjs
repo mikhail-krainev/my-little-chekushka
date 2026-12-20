@@ -6,14 +6,16 @@ import { blendPoses, newFoot, newPose } from './pose.mjs';
 export const CABINET_X = 137;
 export const CABINET_WIDTH = 88;
 export const CABINET_HEIGHT = 167;
-const CABINET_FLIGHT = 216;
+const CABINET_FLIGHT = 154;
 const CABINET_MIN_FLIGHT = 68;
 const CABINET_DEBRIS_REACH = 157;
 export const SLOT_RUNUP = 100;
 const CABINET_REACH = CABINET_X + CABINET_WIDTH / 2 + CABINET_DEBRIS_REACH - MascotRig.centerX;
 export const SLOT_REACH = CABINET_REACH + CABINET_FLIGHT;
+export const KICK_RECOVERY = 0.46;
+export const SLOT_STEPS = { back: 4, charge: 5 };
 const LEVER_PULL = 0.38;
-export const FLOAT = { catches: [1.03, 1.91], on: 2.96, run: 3.43, settle: 14.43, end: 15.58, radius: 70 };
+export const FLOAT = { catches: [1.03, 1.91], on: 2.96, run: 3.43, settle: 14.43, floor: 15.05, jump: 15.56, kick: 15.81, end: 17.48, radius: 70 };
 export const FLOAT_STRIDE = 21;
 const FLOAT_SPEED = { x: 435, y: 290 };
 const WALL_RECOIL = 0.24;
@@ -103,7 +105,7 @@ function slotPlayer(t, { rounds, stand }, side, base) {
 function slotFootwork(t, { backUp, charge, takeoff }, side, runup, base, walk) {
   const backing = t < charge;
   const k = backing ? seg(t, backUp, charge) : seg(t, charge, takeoff);
-  const phase = k * (backing ? Math.PI * 4 : Math.PI * 5);
+  const phase = k * Math.PI * (backing ? SLOT_STEPS.back : SLOT_STEPS.charge);
   const stride = bump(k, 0, 1) ** 0.55;
   const p = blendPoses(newPose(base), walk(phase, backing ? -side : side, !backing, base), stride);
   const distance = backing ? -runup * ease(k) : lerp(-runup, -34, k ** 1.55);
@@ -117,34 +119,43 @@ function slotFootwork(t, { backUp, charge, takeoff }, side, runup, base, walk) {
 function slotKick(t, { takeoff, hit, land }, side, base) {
   const p = newPose(base);
   const airborne = t < hit;
-  const touchdown = hit + 0.46;
+  const touchdown = hit + KICK_RECOVERY;
   const k = airborne ? seg(t, takeoff, hit) : seg(t, hit, touchdown);
-  const extension = airborne ? ease(seg(k, 0.13, 1)) : 1 - ease(seg(k, 0.03, 0.84));
+  const tuck = bump(t, takeoff, hit - 0.025);
+  const extension = airborne ? ease(seg(k, 0.23, 1)) : 1 - ease(seg(k, 0.09, 0.92));
+  const compression = bump(t, touchdown, touchdown + 0.21);
+  const flinch = bump(t, land, land + 0.32);
   const recoil = airborne ? 0 : 1 - (1 - k) ** 2;
   const settle = airborne ? 0 : ease(seg(t, touchdown + 0.24, land + 0.86));
   const impactX = 12;
-  p.pivot = { x: MascotRig.centerX, y: 85 };
+  p.pivot = { x: MascotRig.centerX, y: 85 * extension };
   p.shift.x = side * (airborne ? lerp(-34, impactX, k) : lerp(lerp(impactX, -51, recoil), 0, settle));
-  p.shift.y = airborne ? lerp(-4, 5, k) + 27 * Math.sin(k * Math.PI) : 5 * (1 - k) + 21 * Math.sin(k * Math.PI);
-  p.tilt = side * (1.52 * extension + 0.17 * bump(t, touchdown - 0.14, touchdown + 0.24));
-  p.squash = 0.15 * (1 - ease(seg(k, 0, 0.29))) * (airborne ? 1 : 0) + 0.17 * bump(t, touchdown - 0.04, touchdown + 0.24);
+  p.shift.y = airborne ? lerp(-4, 5, k) + 118 * k * (1 - k) : 5 * (1 - k) + 92 * k * (1 - k);
+  p.tilt = side * (1.52 * extension - 0.14 * tuck - 0.15 * compression + 0.09 * flinch);
+  p.squash = 0.15 * (1 - ease(seg(k, 0, 0.29))) * (airborne ? 1 : 0) + 0.15 * compression + 0.055 * flinch;
   p.face.mouthOpen = 0.8 * extension;
+  p.face.eyesClosed = flinch > 0.7;
   for (const foot of Side.both) {
-    p.feet[foot] = newFoot((side * 3 - 8 * Side.sign(foot)) * extension,
-      (foot === Side.fromSign(side) ? -4 : 1) * extension, 0.52 * extension);
-    p.hands[foot] = swing(foot, 0.32 + 1.15 * extension + 0.5 * bump(k, 0, 0.55));
+    const lead = foot === Side.fromSign(side);
+    p.feet[foot] = newFoot(side * (lead ? 6 : -9) * tuck + (side * 3 - 8 * Side.sign(foot)) * extension,
+      (lead ? -4 : 1) * extension + (lead ? 14 : 7) * tuck, 0.52 * extension - 0.3 * tuck);
+    p.elbowBend[foot] = side * (0.82 * tuck - 0.52 * extension + 0.65 * flinch);
+    p.hands[foot] = swing(foot, MascotRig.restSwing + (lead ? 0.8 : 1.5) * extension + 0.72 * tuck + 0.6 * compression + 0.36 * flinch);
   }
   return p;
 }
 
 function cabinetMotion(t, { hit, land }, flight) {
-  const progress = seg(t, hit, land);
-  const angle = 1.68 * progress;
-  const airGap = 4 * 78 * progress * (1 - progress);
+  // Let the glass give way before the heavy frame follows the kick.
+  const progress = seg(t, hit + 0.045, land);
+  // The foot skids first. Rotation accelerates as the centre of mass passes the base.
+  const angle = Math.PI / 2 * progress * (0.32 + 0.68 * progress);
+  const hop = seg(progress, 0.14, 0.84);
+  const airGap = 4 * 23 * hop * (1 - hop);
   const support = (CABINET_WIDTH * Math.abs(Math.sin(angle)) + CABINET_HEIGHT * Math.abs(Math.cos(angle))) / 2;
   return {
     recoil: t - hit, broken: t >= hit, shattered: t >= land, crash: t - land,
-    angle, airGap, centreY: support + airGap, travel: flight * progress,
+    angle, airGap, centreY: support + airGap, travel: flight * progress * (1.34 - 0.34 * progress),
   };
 }
 
@@ -164,6 +175,7 @@ export function slots(t, perf, base, walk) {
 export function floatPose(t, dir, base, motion, runPose) {
   const running = t >= FLOAT.run && t < FLOAT.settle;
   const p = running ? runPose : newPose(base);
+  p.elbowBend = { left: 0, right: 0 };
   const [firstCatch, secondCatch] = FLOAT.catches;
   const raise = ease(seg(t, 0.12, 0.70));
   const firstPull = bump(t, firstCatch - 0.06, firstCatch + 0.42);
@@ -171,7 +183,7 @@ export function floatPose(t, dir, base, motion, runPose) {
   const stuck = firstPull + secondPull;
   const duck = ease(seg(t, 0.77, 1.14)) * (1 - ease(seg(t, 2.12, 2.76)));
   const snap = bump(t, FLOAT.on - 0.18, FLOAT.on + 0.2);
-  const off = ease(seg(t, FLOAT.end - 0.53, FLOAT.end));
+  const lower = ease(seg(t, FLOAT.floor, FLOAT.jump));
   const impact = 1 - ease(seg(t - (motion?.impactAt ?? -Infinity), 0, WALL_RECOIL));
   const hitX = (motion?.hitX ?? 0) * impact;
   const hitY = (motion?.hitY ?? 0) * impact;
@@ -184,8 +196,11 @@ export function floatPose(t, dir, base, motion, runPose) {
   const overHead = ease(seg(t, 0.78, 1.08));
   const overShoulders = ease(seg(t, 1.44, 1.99));
   const toWaist = ease(seg(t, 2.42, FLOAT.on));
-  const grip = 0.95 + 1.61 * raise - 0.42 * overHead - 0.46 * overShoulders - 0.63 * toWaist
-    + 0.13 * stuck + 0.24 * impact - 0.61 * off;
+  // Throw the ring above the cap, tuck the arms inside, then lift them clear of the rim.
+  const tuck = ease(seg(t, 0.68, 1.24));
+  const clear = ease(seg(t, 2.17, 2.94));
+  const grip = 0.95 + 1.61 * raise + 0.82 * tuck - 1.38 * clear - 0.18 * toWaist
+    + 0.11 * stuck + 0.24 * impact - 0.75 * lower;
   const front = Side.fromSign(dir), back = Side.other(front);
   p.hands[front] = swing(front, grip + 0.16 * (firstPull - secondPull));
   p.hands[back] = swing(back, grip - 0.16 * (firstPull - secondPull));
@@ -193,22 +208,55 @@ export function floatPose(t, dir, base, motion, runPose) {
   const height = 86 + 88 * raise - 47 * overHead - 41 * overShoulders - 29 * toWaist;
   p.effects.float = {
     x: dir * (42 * (1 - raise) + 3 * (firstPull - secondPull)),
-    y: height - 3 * stuck - 6 * snap - 28 * off + (running ? 2 * Math.sin(t * FLOAT_STRIDE) : 0),
+    y: height - 3 * stuck - 6 * snap - 42 * lower + (running ? 2 * Math.sin(t * FLOAT_STRIDE - 0.8) : 0),
     spin: dir * (0.59 * (1 - raise) + 0.18 * (secondPull - firstPull)) + hitX * 0.15
       + (running ? dir * 0.055 * Math.sin(t * FLOAT_STRIDE) : 0),
-    sx: 1 - 0.33 * (1 - raise) + 0.17 * stuck - 0.11 * snap - Math.abs(hitX) * 0.19 + Math.abs(hitY) * 0.08,
-    sy: 1 - 0.27 * stuck + 0.13 * snap + Math.abs(hitX) * 0.15 - Math.abs(hitY) * 0.24,
-    opacity: ease(seg(t, 0, 0.23)) * (1 - off),
+    sx: 1 + 0.08 * lower - 0.33 * (1 - raise) + 0.17 * stuck - 0.11 * snap - Math.abs(hitX) * 0.19 + Math.abs(hitY) * 0.08,
+    sy: 1 - 0.55 * lower - 0.27 * stuck + 0.13 * snap + Math.abs(hitX) * 0.15 - Math.abs(hitY) * 0.24,
+    opacity: ease(seg(t, 0, 0.23)),
+    coversArms: t < 2.72,
     inFront: t < 0.71,
   };
+  if (t >= FLOAT.floor) {
+    p.squash += 0.13 * bump(t, FLOAT.floor, FLOAT.jump);
+    if (t >= FLOAT.jump) releaseFloat(p, t, motion?.kickDir ?? dir);
+  }
   return p;
+}
+
+// The ring stays on the floor when the feet lift. A heel catches the inside edge on the way out.
+function releaseFloat(p, t, dir) {
+  const ring = p.effects.float;
+  const airborne = seg(t, FLOAT.jump, FLOAT.jump + 0.6);
+  const strike = bump(t, FLOAT.kick - 0.15, FLOAT.kick + 0.19);
+  const recover = ease(seg(t, FLOAT.jump + 0.55, FLOAT.jump + 0.93));
+  p.shift.y = 4 * 39 * airborne * (1 - airborne);
+  p.squash = 0.11 * bump(t, FLOAT.jump + 0.6, FLOAT.jump + 0.81);
+  p.tilt = -0.07 * dir * strike;
+  p.feet[Side.fromSign(dir)] = newFoot(dir * 21 * strike, -15 * strike, 0.3 * strike);
+  for (const side of Side.both) {
+    p.hands[side] = swing(side, lerp(1.07 + 1.3 * Math.sin(Math.PI * airborne), MascotRig.restSwing, recover));
+  }
+  const elapsed = Math.max(0, t - FLOAT.kick);
+  const slide = 1 - (1 - seg(elapsed, 0, 1.36)) ** 3;
+  const hop = bump(elapsed, 0, 0.58) + 0.32 * bump(elapsed, 0.58, 0.91) + 0.08 * bump(elapsed, 0.91, 1.1);
+  const dent = bump(elapsed, 0.54, 0.65) + 0.48 * bump(elapsed, 0.88, 0.97);
+  ring.detached = true;
+  ring.x = dir * 187 * slide;
+  ring.spin = -dir * (0.53 * hop + 0.08 * Math.sin(18 * elapsed) * (1 - slide));
+  ring.sx = 1.08 - 0.08 * slide + 0.13 * dent;
+  ring.sy = 0.45 + 0.44 * slide + 0.18 * hop - 0.22 * dent;
+  ring.y = Math.hypot(33 * ring.sy, FLOAT.radius * ring.sx * Math.sin(ring.spin)) + 27 * hop;
+  ring.behind = t >= FLOAT.kick;
+  ring.opacity = 1 - ease(seg(t, FLOAT.end - 0.36, FLOAT.end));
 }
 
 /** Moves the mascot in its work area; returns true on a new impact so the controller can play the sound. */
 export function stepFloat(motion, pos, bounds, dt, time) {
   if (time >= FLOAT.settle) {
     motion.settleY ??= pos.y;
-    pos.y = lerp(motion.settleY, bounds.minY, ease(seg(time, FLOAT.settle, FLOAT.end - 0.37)));
+    motion.kickDir ??= pos.x + Config.mascotSize.width / 2 < (bounds.minX + bounds.maxX) / 2 ? 1 : -1;
+    pos.y = lerp(motion.settleY, bounds.minY, ease(seg(time, FLOAT.settle, FLOAT.floor)));
     return false;
   }
 

@@ -1,6 +1,7 @@
+import { santaHat } from './winter-art.mjs';
 // Composes the mascot from pixel-art parts cut from the reference picture. Sprite units, origin bottom-left, y up.
 // Every draw function expects a y-up context (see beginYUp).
-import { CELL, MascotRig, Palette, RefMap, Side, rgb, withAlpha } from './geometry.mjs';
+import { CELL, LegRows, MascotRig, Palette, RefMap, Side, rgb, withAlpha } from './geometry.mjs';
 import { dome, grain, tone } from './artstyle.mjs';
 import * as FX from './pixelfx.mjs';
 import * as Props from './props.mjs';
@@ -18,12 +19,12 @@ export function beginYUp(ctx, height, dpr) {
 
 const PART_DEFS = {
   body: { file: 'body', rect: [117, 135, 243, 390], pivot: [241, 581] },
-  armL_up: { file: 'armL_up', rect: [120, 353, 51, 93], pivot: [163, 380] },
-  armR_up: { file: 'armR_up', rect: [312, 353, 51, 93], pivot: [319, 380] },
-  armL_low: { file: 'armL_low', rect: [120, 440, 51, 72], pivot: [143, 442] },
-  armR_low: { file: 'armR_low', rect: [312, 440, 51, 72], pivot: [339, 442] },
-  legL: { file: 'legL', rect: [162, 513, 69, 72], pivot: [196, 520] },
-  legR: { file: 'legR', rect: [255, 513, 75, 72], pivot: [293, 520] },
+  armL_up: { file: 'armL_up', rect: [107, 385, 72, 75], pivot: [159, 404] },
+  armR_up: { file: 'armR_up', rect: [303, 385, 72, 75], pivot: [323, 404] },
+  armL_low: { file: 'armL_low', rect: [129, 442, 33, 65], pivot: [143, 451] },
+  armR_low: { file: 'armR_low', rect: [320, 442, 33, 65], pivot: [339, 451] },
+  legL: { file: 'legL', rect: [153, 494, 66, 87], pivot: [196, LegRows.hip] },
+  legR: { file: 'legR', rect: [270, 494, 66, 87], pivot: [293, LegRows.hip] },
 };
 
 let sprites = null;
@@ -37,8 +38,15 @@ export async function loadSprites(baseUrl) {
     await img.decode();
     return [name, { image: img, rect: def.rect, pivot: def.pivot }];
   }));
-  await loadPlayArt();
-  sprites = Object.fromEntries(entries);
+  await Promise.all([loadPlayArt(), Props.loadBottles(baseUrl)]);
+  const parts = Object.fromEntries(entries);
+  for (const key of ['L', 'R']) {
+    const upper = parts[`arm${key}_up`], lower = parts[`arm${key}_low`];
+    upper.edge = armEdge(upper, lower.pivot, 44, true);
+    lower.edge = armEdge(lower, lower.pivot, 24, false);
+    upper.straight = forearmTexture(0, upper.edge, lower.edge);
+  }
+  sprites = parts;
   return sprites;
 }
 
@@ -92,7 +100,11 @@ function applyBodyTransform(ctx, pose) {
 
 /** Where a hand ends up in sprite units (used to launch the thrown bottle). */
 export function handPoint(pose, side) {
-  return bodyPoint(pose, MascotRig.solveArm(side, pose.hands[side] ?? MascotRig.restHand[side]).hand);
+  return bodyPoint(pose, localGrip(pose, side));
+}
+
+function localGrip(pose, side) {
+  return MascotRig.grip(side, pose.hands[side] ?? MascotRig.restHand[side], pose.elbowBend[side]);
 }
 
 /** Where the mouth ends up in sprite units (used to launch spit and smoke). */
@@ -100,7 +112,7 @@ export const mouthPoint = (pose) => bodyPoint(pose, MascotRig.mouth);
 
 /** A point given in a held prop's local frame, in body units (before the body transform). */
 function propLocalToBody(pose, prop, local) {
-  const hand = MascotRig.solveArm(prop.side, pose.hands[prop.side] ?? MascotRig.restHand[prop.side]).hand;
+  const hand = localGrip(pose, prop.side);
   const [sx, sy] = propScale(prop);
   const x = local.x * sx, y = local.y * sy, c = Math.cos(prop.angle), s = Math.sin(prop.angle);
   return { x: hand.x + x * c - y * s, y: hand.y + x * s + y * c };
@@ -126,23 +138,33 @@ export function drawMascot(ctx, pose, talkingFace = null) {
   if (!sprites) return;
   ctx.save();
   ctx.imageSmoothingEnabled = false;
-  drawShadow(ctx, pose);
+  if (!pose.effects.airborne) drawShadow(ctx, pose);
   if (pose.effects.hookah) drawHookahScene(ctx, pose);
   if (pose.effects.pizzaBox) drawPizzaBoxScene(ctx, pose.effects.pizzaBox);
   if (pose.effects.slots) drawSlots(ctx, pose.effects.slots);
+  const ring = pose.effects.float;
+  if (ring?.detached) drawFloat(ctx, ring, false);
   ctx.save();
   applyBodyTransform(ctx, pose);
-  if (pose.effects.float) drawFloat(ctx, pose.effects.float, false);
+  if (ring && !ring.detached) drawFloat(ctx, ring, false);
   for (const side of Side.both) drawLeg(ctx, pose, side);
   drawPart(ctx, sprites.body, RefMap.point(241, 581), 0);
   if (talkingFace) drawTalkingFace(ctx, talkingFace);
   else drawFaceOverlay(ctx, pose.face, pose.isBlinking);
+  ctx.save();
+  ctx.scale(1, -1);
+  santaHat(ctx, 60, -168, 36);
+  ctx.restore();
   if (pose.prop) drawProp(ctx, pose, pose.prop);
-  if (pose.prop2) drawProp(ctx, pose, pose.prop2);
-  if (pose.effects.float) drawFloat(ctx, pose.effects.float, true);
+  const lighting = pose.prop2?.kind === 'lighter';
+  if (pose.prop2 && !lighting) drawProp(ctx, pose, pose.prop2);
+  if (ring && !ring.detached && !ring.coversArms) drawFloat(ctx, ring, true);
   for (const side of Side.both) drawArm(ctx, pose, side);
+  if (lighting) drawProp(ctx, pose, pose.prop2);
+  if (ring?.coversArms) drawFloat(ctx, ring, true);
   drawBodyEffects(ctx, pose);
   ctx.restore();
+  if (ring?.detached) drawFloat(ctx, ring, true);
   drawWorldEffects(ctx, pose);
   ctx.restore();
 }
@@ -156,26 +178,115 @@ function drawShadow(ctx, pose) {
 }
 
 function drawLeg(ctx, pose, side) {
-  const part = sprites[side === 'left' ? 'legL' : 'legR'];
-  const foot = pose.feet[side];
-  const hip = MascotRig.hip[side];
-  const swing = foot.offset.x * 0.025 + Side.sign(side) * foot.toeUp * 0.5;
-  drawPart(ctx, part, { x: hip.x + foot.offset.x * 0.6, y: hip.y + foot.offset.y }, swing);
+  const { image, rect, pivot } = sprites[side === 'left' ? 'legL' : 'legR'];
+  const { socket, ankle, roll } = MascotRig.solveLeg(side, pose.feet[side]);
+  const dx = ankle.x - socket.x, dy = socket.y - ankle.y;
+  const [x, y, width, height] = rect;
+  const k = RefMap.scale;
+  // Overlap the two crops at the cuff. Only fabric stretches, the sneaker stays rigid.
+  function strip(anchor, angle, top, bottom, origin, scale) {
+    const rows = image.naturalHeight / height;
+    ctx.save();
+    ctx.translate(anchor.x, anchor.y);
+    ctx.rotate(angle);
+    ctx.scale(k, -k * scale);
+    ctx.drawImage(image, 0, (top - y) * rows, image.naturalWidth, (bottom - top) * rows,
+      x - pivot[0], top - origin, width, bottom - top);
+    ctx.restore();
+  }
+  const restLength = (LegRows.ankle - LegRows.socket) * k;
+  strip(socket, Math.atan2(dx, dy), y, LegRows.ankle + 6, LegRows.socket, Math.hypot(dx, dy) / restLength);
+  strip(ankle, roll, LegRows.ankle - 9, y + height, LegRows.ankle, 1);
 }
 
-/** The original reference sprites, unmodified. The sleeve and the forearm turn together about the shoulder,
- *  so the arm keeps its shape in every pose. */
+/** Trim the two rounded elbow ends. Sample the full-width skin rows left at
+ * the sleeve and wrist so the connecting surface inherits their lighting. */
+function armEdge(part, elbow, row, sleeve) {
+  const { image, rect: [x, y, w, h] } = part;
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const pixels = ctx.getImageData(0, row, canvas.width, 1).data;
+  const colors = [];
+  let first = -1;
+  for (let i = 0; i < canvas.width; i++) {
+    const j = i * 4;
+    if (!pixels[j + 3]) continue;
+    if (first < 0) first = i;
+    colors.push(`rgb(${pixels[j]},${pixels[j + 1]},${pixels[j + 2]})`);
+  }
+  if (sleeve) ctx.clearRect(0, row + 1, canvas.width, canvas.height);
+  else ctx.clearRect(0, 0, canvas.width, row);
+  part.image = canvas;
+  return {
+    x: x + first * w / canvas.width - elbow[0],
+    y: y + row * h / canvas.height - elbow[1],
+    width: colors.length * w / canvas.width, rowHeight: h / canvas.height, colors,
+  };
+}
+
+/** A continuous taper in elbow-local reference pixels. The two edges turn
+ * with their bones while the middle follows the bend's bisector. */
+export function forearmRails(bend, cuff, wrist) {
+  const c = Math.cos(bend), s = Math.sin(bend);
+  return (t) => {
+    const x = wrist.x + wrist.width * t, y = wrist.y + wrist.rowHeight;
+    const mid = (t - 0.5) * (cuff.width + wrist.width) / 2;
+    return {
+      start: cuff.x + cuff.width * t,
+      cx: mid * Math.cos(bend / 2), cy: -mid * Math.sin(bend / 2),
+      endX: x * c + y * s, endY: y * c - x * s,
+    };
+  };
+}
+
+function forearmTexture(bend, cuff, wrist, previous) {
+  const size = 54; // Reference pixels around the elbow, including the rotated wrist.
+  const canvas = previous?.image ?? document.createElement('canvas');
+  if (!previous) canvas.width = canvas.height = 36;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(canvas.width / size, 0, 0, canvas.height / size, canvas.width / 2, canvas.height / 2);
+  ctx.clearRect(-size / 2, -size / 2, size, size);
+  const rail = forearmRails(bend, cuff, wrist);
+  // Nested fills avoid antialiasing gaps between adjacent strips.
+  const right = rail(1);
+  const n = cuff.colors.length;
+  for (let i = 0; i < n; i++) {
+    const left = rail(i / n);
+    const shade = ctx.createLinearGradient(left.start, cuff.y, left.endX, left.endY);
+    shade.addColorStop(0, cuff.colors[i]);
+    shade.addColorStop(1, wrist.colors[Math.floor(i * wrist.colors.length / n)]);
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.moveTo(left.start, cuff.y);
+    ctx.quadraticCurveTo(left.cx, left.cy, left.endX, left.endY);
+    ctx.lineTo(right.endX, right.endY);
+    ctx.quadraticCurveTo(right.cx, right.cy, right.start, cuff.y);
+    ctx.fill();
+  }
+  return { image: canvas, rect: [-size / 2, -size / 2, size, size], pivot: [0, 0] };
+}
+
 function drawArm(ctx, pose, side) {
   const key = side === 'left' ? 'L' : 'R';
   const sol = MascotRig.solveArm(side, pose.hands[side] ?? MascotRig.restHand[side]);
   const shoulder = MascotRig.shoulder[side], elbowRest = MascotRig.elbowRest[side];
   const turn = Math.atan2(sol.elbow.y - sol.shoulder.y, sol.elbow.x - sol.shoulder.x) - Math.atan2(elbowRest.y - shoulder.y, elbowRest.x - shoulder.x);
-  drawPart(ctx, sprites[`arm${key}_low`], sol.elbow, turn);
-  drawPart(ctx, sprites[`arm${key}_up`], sol.shoulder, turn);
+  const upper = sprites[`arm${key}_up`], lower = sprites[`arm${key}_low`];
+  const bend = pose.elbowBend[side];
+  drawPart(ctx, lower, sol.elbow, turn + bend);
+  drawPart(ctx, upper, sol.shoulder, turn);
+  if (bend && upper.lastBend !== bend) {
+    upper.bent = forearmTexture(bend, upper.edge, lower.edge, upper.bent);
+    upper.lastBend = bend;
+  }
+  drawPart(ctx, bend ? upper.bent : upper.straight, sol.elbow, turn);
 }
 
 function drawProp(ctx, pose, prop) {
-  const hand = MascotRig.solveArm(prop.side, pose.hands[prop.side] ?? MascotRig.restHand[prop.side]).hand;
+  const hand = localGrip(pose, prop.side);
   ctx.save();
   ctx.translate(hand.x, hand.y);
   ctx.rotate(prop.angle);
@@ -289,11 +400,11 @@ function drawEmberSmoke(ctx, pose) {
   }
 }
 
-/** A frame of a meme clip laid over the face, on the body sprite's own pixel grid (`rect` is in body.png pixels). */
+/** A frame of a meme clip laid over the face, on the original clip pixel grid (`rect` is in body.png pixels). */
 function drawTalkingFace(ctx, { image, sx, sy, sw, sh, rect }) {
   const body = sprites.body;
-  const [rx, ry, rw, rh] = body.rect, [px, py] = body.pivot;
-  const k = RefMap.scale, artPixel = rw * k / body.image.naturalWidth;
+  const [rx, ry, , rh] = body.rect, [px, py] = body.pivot;
+  const k = RefMap.scale, artPixel = CELL;
   const anchor = RefMap.point(px, py);
   ctx.save();
   ctx.translate(anchor.x + (rx - px) * k, anchor.y + (py - (ry + rh)) * k + rh * k);   // top-left of body.png, y-up

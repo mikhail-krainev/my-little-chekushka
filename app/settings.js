@@ -1,15 +1,17 @@
 'use strict';
-// User switches for the pranks (right-click menu on the mascot, tray menu), kept as JSON in the app's userData folder.
+// The action wheel stores user preferences in the app's userData folder.
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** Every prank is on until the user turns it off. */
+/** On both macOS and Windows, all five pranks and action sounds start enabled. Saved choices take precedence. */
 const DEFAULTS = Object.freeze({
   peekFolders: true,     // peeks into a folder window the user opens
   moveFolders: true,     // pushes folder icons around the desktop
   throwCursor: true,     // grabs the cursor and flings it away
   searchPrank: true,     // opens a search bar and tries to type «крутить собак онлайн»
   fightCursor: true,     // sometimes boxes the cursor away when it comes over him
+  winter: true,          // holiday decorations and snow physics
+  subtitles: false,      // spoken lines only; microphone status stays visible
   soundEffects: true,    // quiet sound effects for everything he does
 });
 

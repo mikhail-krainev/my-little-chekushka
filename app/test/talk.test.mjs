@@ -1,31 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PHRASE_CLIPS } from '../src/phrase-clips.mjs';
-import { ShuffleBag, frameAt } from '../src/talk.mjs';
+import { randomPhrase, frameAt } from '../src/talk.mjs';
 
-test('the bag hands out every item once per round', () => {
-  const bag = new ShuffleBag(['a', 'b', 'c', 'd']);
-  const round = Array.from({ length: 4 }, () => bag.next());
-  assert.deepEqual([...round].sort(), ['a', 'b', 'c', 'd']);
-});
-
-test('the bag never repeats an item back to back, also across rounds', () => {
-  let seed = 7;
-  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const bag = new ShuffleBag(['a', 'b', 'c'], random);
-  let previous = null;
-  for (let i = 0; i < 300; i++) {
-    const item = bag.next();
-    assert.notEqual(item, previous);
-    previous = item;
+test('equal probability intervals select each clip independently', () => {
+  const count = PHRASE_CLIPS.length;
+  for (const [i, clip] of PHRASE_CLIPS.entries()) {
+    for (const offset of [0.01, 0.99]) {
+      assert.equal(randomPhrase(PHRASE_CLIPS, () => (i + offset) / count), clip);
+    }
   }
 });
 
-test('an empty bag gives null and a single item keeps coming', () => {
-  assert.equal(new ShuffleBag([]).next(), null);
-  const one = new ShuffleBag(['x']);
-  assert.equal(one.next(), 'x');
-  assert.equal(one.next(), 'x');
+test('draws can repeat immediately or skip previously unseen items', () => {
+  const choices = ['a', 'b', 'c'];
+  assert.deepEqual([0.4, 0.4, 0, 0.4].map((r) => randomPhrase(choices, () => r)), ['b', 'b', 'a', 'b']);
+});
+
+test('empty and single choices', () => {
+  assert.equal(randomPhrase([]), null);
+  assert.equal(randomPhrase(['x']), 'x');
 });
 
 test('frames advance with time and end after the last one', () => {

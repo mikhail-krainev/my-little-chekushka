@@ -8,7 +8,16 @@ const NOISE_SECONDS = 2;
 
 /** Every sound by name: a recipe of noise bursts and tones (see `noise` / `tone` below). Times in seconds. */
 const RECIPES = {
-  step: (s) => s.noise({ type: 'lowpass', f: 320, dur: 0.06, gain: 0.10 }),
+  step: (s) => {
+    s.tone({ f: 155 + 30 * s.random(), f2: 69, dur: 0.072, gain: 0.13 });
+    s.noise({ type: 'lowpass', f: 780, dur: 0.048, gain: 0.16 });
+    s.noise({ type: 'bandpass', f: 1450, dur: 0.035, gain: 0.07, at: 0.028 });
+  },
+  glassTick: (s) => {
+    const pitch = 1770 + 1450 * s.random();
+    s.tone({ f: pitch, dur: 0.095, gain: 0.095 });
+    s.tone({ f: pitch * 1.57, dur: 0.058, gain: 0.045, at: 0.008 });
+  },
   jump: (s) => { s.noise({ type: 'bandpass', f: 400, f2: 1500, q: 1.2, dur: 0.18, gain: 0.12 }); s.tone({ f: 220, f2: 420, dur: 0.12, type: 'triangle', gain: 0.05 }); },
   land: (s) => { s.tone({ f: 120, f2: 50, dur: 0.16, gain: 0.32 }); s.noise({ type: 'lowpass', f: 260, dur: 0.08, gain: 0.2 }); },
   thud: (s) => { s.tone({ f: 100, f2: 45, dur: 0.2, gain: 0.35 }); s.noise({ type: 'lowpass', f: 400, dur: 0.1, gain: 0.22 }); },

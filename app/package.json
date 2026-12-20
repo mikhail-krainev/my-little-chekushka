@@ -1,7 +1,7 @@
 {
   "name": "chekushka",
   "productName": "Чекушка",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "ЧЕКУШКА-МЕЛЛ: МОЙ МИЛЫЙ ПИТОМЕЦ — пиксельный питомец для рабочего стола macOS и Windows",
   "main": "main.js",
   "author": "mikhail-krainev",
@@ -57,7 +57,7 @@
         "LSUIElement": true,
         "NSAppleEventsUsageDescription": "ЧЕКУШКА-МЕЛЛ: МОЙ МИЛЫЙ ПИТОМЕЦ двигает папки на рабочем столе через Finder и возвращает их на место.",
         "NSMicrophoneUsageDescription": "ЧЕКУШКА-МЕЛЛ слушает микрофон, только когда ты включаешь его кнопкой рядом с ним, и отвечает на твои фразы. Речь распознаётся на компьютере и никуда не отправляется.",
-        "CFBundleDisplayName": "ЧЕКУШКА-МЕЛЛ: МОЙ МИЛЫЙ ПИТОМЕЦ"
+        "CFBundleDisplayName": "Чекушка Меллстрой"
       },
       "icon": "build/icon.icns",
       "entitlements": "build/entitlements.mac.plist",
@@ -83,6 +83,7 @@
       "createStartMenuShortcut": true
     },
     "pkg": {
+      "welcome": "welcome.rtfd",
       "installLocation": "/Applications",
       "isRelocatable": false
     },

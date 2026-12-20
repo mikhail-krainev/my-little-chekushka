@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { MascotRig } from '../src/geometry.mjs';
 import { newFace } from '../src/pose.mjs';
 import { SearchBar } from '../src/searchbar.mjs';
 import {
@@ -12,6 +13,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { Settings } = require('../settings.js');
+const { menuItems } = require('../ui/menu.js');
 const { DesktopFolders } = require('../desktop.js');
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'chekushka-test-'));
@@ -40,7 +42,10 @@ test('peeking leans toward the window, then the startle throws both hands up', (
   const lean = peek(PEEK_STARTLE - 0.1, 1, newFace());
   assert.ok(lean.tilt < -0.2, 'leans right (clockwise) toward a window on the right');
   const startled = peek(PEEK_STARTLE + 0.3, 1, newFace());
-  for (const side of ['left', 'right']) assert.ok(startled.hands[side].y > 120, `${side} hand up`);
+  for (const side of ['left', 'right']) {
+    const { hand, shoulder } = MascotRig.solveArm(side, startled.hands[side]);
+    assert.ok(hand.y - shoulder.y > 0.85 * MascotRig.armLength, side + ' hand up');
+  }
 });
 
 test('pushing holds the hands out on the side he walks to', () => {
@@ -63,15 +68,37 @@ test('the search bar opens empty, shows text, and is gone after the zap or when 
   assert.equal(bar.isVisible(21), false, 'nobody typed for a second');
 });
 
-test('settings default to on, persist, and refuse unknown names', () => {
+test('pranks default to on and subtitles to off, settings persist, and refuse unknown names', () => {
   const dir = tempDir();
   const first = new Settings(dir);
-  assert.deepEqual(first.all(), { peekFolders: true, moveFolders: true, throwCursor: true, searchPrank: true, fightCursor: true, soundEffects: true });
+  assert.deepEqual(first.all(), { peekFolders: true, moveFolders: true, throwCursor: true, searchPrank: true, fightCursor: true, soundEffects: true, winter: true, subtitles: false });
+  first.set('winter', false);
+  assert.equal(new Settings(dir).get('winter'), false);
+  first.set('subtitles', true);
+  assert.equal(new Settings(dir).get('subtitles'), true);
   first.set('throwCursor', false);
   assert.equal(new Settings(dir).get('throwCursor'), false);
   assert.throws(() => first.set('formatDisk', true));
   fs.writeFileSync(path.join(dir, 'settings.json'), '{"searchPrank": "yes", "junk": 1}');
   assert.equal(new Settings(dir).get('searchPrank'), true, 'bad values fall back to the default');
+});
+
+test('the wheel starts with all six switches on and remembers each opt-out independently', (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const switches = ['peekFolders', 'moveFolders', 'throwCursor', 'searchPrank', 'fightCursor', 'soundEffects'];
+  const readMenu = () => menuItems(new Settings(dir), { hasMoved: false }, null);
+  const first = readMenu();
+  assert.ok(first.actions.every(action => !action.disabled));
+  const checked = menu => Object.fromEntries(menu.options.filter(o => o.setting).map(o => [o.setting, o.checked]));
+  const expected = Object.fromEntries(switches.map(key => [key, true]));
+  assert.deepEqual(checked(first), expected);
+  for (const key of switches) {
+    new Settings(dir).set(key, false);
+    expected[key] = false;
+    assert.deepEqual(checked(readMenu()), expected);
+  }
+  assert.deepEqual(readMenu().actions.filter(a => a.disabled).map(a => a.id), ['pushFolder', 'throwCursor', 'search']);
 });
 
 function fakeDesktop(icons) {

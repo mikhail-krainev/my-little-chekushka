@@ -3,6 +3,10 @@
 // Shards lie on the floor until `Config.shardLifetime` seconds after the impact, then fade away.
 // Coordinates: y up, origin bottom-left of the screen layer.
 import { Config } from './geometry.mjs';
+import { bottleDrop } from './props.mjs';
+
+const GLASS_CHIME_INTERVAL = 0.085;
+const HARD_BOUNCE_SPEED = 300;
 
 /** Deterministic generator so the glass simulation can be tested. */
 export function mulberry32(seed) {
@@ -53,7 +57,11 @@ export const junkAlpha = (j) => Math.max(0, Math.min(1, (JUNK_LIFETIME - j.age) 
 export const burnAlpha = (b) => Math.max(0, Math.min(1, (BURN_LIFETIME - b.age) / BURN_FADE));
 /** Glow of the still-hot spot right after the butt was pressed out, 1 ... 0. */
 export const burnGlow = (b) => Math.max(0, 1 - b.age / BURN_GLOW_TIME);
-export const dripLength = (s, d) => Math.min(d.maxLength, d.speed * s.age * (1 - 0.12 * s.age));
+export function dripLength(s, d) {
+  const t = Math.max(0, s.age - d.delay);
+  // Surface tension pins each trail briefly. Gravity takes over, then the supply runs out.
+  return d.maxLength * (1 - Math.exp(-d.speed * t * t / (d.maxLength * (t + 0.42))));
+}
 
 export class ShatterWorld {
   /** `bounds` = { minX, maxX } horizontal limits of the playground. */
@@ -62,6 +70,7 @@ export class ShatterWorld {
     this.bounds = bounds;
     this.bottles = [];
     this.shards = [];
+    this.chimeDelay = 0;
     this.droplets = [];
     this.spits = [];
     this.splats = [];
@@ -80,8 +89,8 @@ export class ShatterWorld {
   rand(a, b) { return a + this.random() * (b - a); }
   randInt(a, b) { return Math.floor(this.rand(a, b + 1)); }
 
-  throwBottle(kind, from, velocity) {
-    this.bottles.push({ kind, pos: { ...from }, vel: { ...velocity }, angle: 0, spin: this.rand(9, 15) * (velocity.x >= 0 ? -1 : 1) });
+  throwBottle(kind, from, velocity, angle = 0) {
+    this.bottles.push({ kind, pos: { ...from }, vel: { ...velocity }, angle, spin: this.rand(9, 15) * (velocity.x >= 0 ? -1 : 1) });
   }
 
   /** Something that does not break (`kind`: a held prop kind, e.g. pizzaBox) thrown from `from`. */
@@ -168,9 +177,11 @@ export class ShatterWorld {
 
   #splash(p) {
     this.onSound?.('splat', 1);
-    const radius = this.rand(9, 13);
-    const drips = Array.from({ length: this.randInt(2, 4) }, () => ({
-      dx: this.rand(-radius * 0.6, radius * 0.6), speed: this.rand(14, 30), maxLength: this.rand(14, 42), width: this.randInt(1, 2),
+    const radius = this.rand(12, 16);
+    const drips = [-0.62, 0, 0.62].map((offset) => ({
+      dx: radius * (offset + this.rand(-0.09, 0.09)), delay: this.rand(0.06, 0.52),
+      speed: this.rand(24, 46), maxLength: offset ? this.rand(24, 53) : this.rand(62, 88),
+      width: offset ? this.rand(1.3, 2.2) : 2.7,
     }));
     const specks = Array.from({ length: this.randInt(6, 10) }, () => {
       const angle = this.rand(0, 2 * Math.PI), dist = this.rand(radius * 1.1, radius * 2.1);
@@ -189,8 +200,10 @@ export class ShatterWorld {
       if (b.pos.x < this.bounds.minX || b.pos.x > this.bounds.maxX) {
         b.pos.x = Math.min(Math.max(b.pos.x, this.bounds.minX), this.bounds.maxX);
         b.vel.x = -b.vel.x * 0.5;
+        b.spin *= -0.65;
+        this.onSound?.('glassTick', 0.8);
       }
-      if (b.pos.y <= this.floor + 6) this.#shatter(b); else survivors.push(b);
+      if (b.pos.y <= this.floor + bottleDrop(b.kind, b.angle) * Config.spriteScale) this.#shatter(b); else survivors.push(b);
     }
     this.bottles = survivors;
   }
@@ -201,7 +214,7 @@ export class ShatterWorld {
     const count = b.kind === 'beer' ? 34 : 26;
     for (let i = 0; i < count; i++) {
       const angle = this.rand(0.12 * Math.PI, 0.88 * Math.PI);
-      const speed = this.rand(250, 1050);
+      const speed = this.rand(250, 1050) * (i < 3 ? 0.62 : 1);
       const big = i < 3;                                      // a few larger chunks: base, neck, side
       const size = big ? this.rand(9, 14) : this.rand(3, 8.5);
       this.shards.push({
@@ -239,6 +252,7 @@ export class ShatterWorld {
   }
 
   #stepShards(dt) {
+    this.chimeDelay -= dt;
     for (const s of this.shards) {
       s.age += dt;
       if (s.isResting) continue;
@@ -251,6 +265,10 @@ export class ShatterWorld {
       if (s.pos.y - s.radius <= this.floor) {
         s.pos.y = this.floor + s.radius;
         if (Math.abs(s.vel.y) > 120) {
+          if (-s.vel.y >= HARD_BOUNCE_SPEED && this.chimeDelay <= 0) {
+            this.onSound?.('glassTick', Math.min(0.85, -s.vel.y / 1000));
+            this.chimeDelay = GLASS_CHIME_INTERVAL;
+          }
           s.vel.y = -s.vel.y * 0.32;
           s.vel.x *= 0.78;
           s.spin *= 0.6;

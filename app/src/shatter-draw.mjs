@@ -12,10 +12,9 @@ const PX = Config.pixelSize;
 const GRAIN = 0.05;
 const WHITE = rgb(1, 1, 1);
 
-const SPIT = { body: rgb(0.80, 0.84, 0.80), rim: rgb(0.52, 0.58, 0.56), foam: rgb(0.95, 0.95, 0.92), bubble: rgb(0.62, 0.68, 0.66) };
 const GLASS = {
-  vodka: { edge: rgb(0.30, 0.36, 0.40), body: rgb(0.70, 0.74, 0.76), label: rgb(0.88, 0.86, 0.82), stripe: rgb(0.24, 0.31, 0.52), drop: rgb(0.84, 0.88, 0.90) },
-  beer: { edge: rgb(0.14, 0.07, 0.03), body: rgb(0.44, 0.24, 0.08), label: rgb(0.88, 0.79, 0.56), stripe: rgb(0.54, 0.18, 0.15), drop: rgb(0.86, 0.60, 0.16) },
+  vodka: { edge: rgb(0.30, 0.36, 0.40), body: rgb(0.70, 0.74, 0.76), label: rgb(0.88, 0.86, 0.82), stripe: rgb(0.61, 0.34, 0.19), drop: rgb(0.84, 0.88, 0.90) },
+  beer: { edge: rgb(0.26, 0.26, 0.22), body: rgb(0.79, 0.76, 0.59), label: rgb(0.95, 0.94, 0.90), stripe: rgb(0.04, 0.12, 0.22), drop: rgb(0.86, 0.60, 0.16) },
 };
 const SMOKE = { light: rgb(0.92, 0.92, 0.92), mid: rgb(0.78, 0.79, 0.81), shadow: rgb(0.58, 0.60, 0.64) };
 const BURN = { char: rgb(0.10, 0.08, 0.07), scorch: rgb(0.32, 0.20, 0.11), singe: rgb(0.58, 0.44, 0.28), ash: rgb(0.62, 0.61, 0.60), ember: rgb(1, 0.45, 0.12), hot: rgb(1, 0.82, 0.45) };
@@ -63,6 +62,7 @@ function drawShard(ctx, s) {
   const n = s.points.length;
   const centre = { x: s.points.reduce((t, p) => t + p.x, 0) / n, y: s.points.reduce((t, p) => t + p.y, 0) / n };
   const shrunk = (k) => s.points.map((p) => ({ x: centre.x + (p.x - centre.x) * k, y: centre.y + (p.y - centre.y) * k }));
+  const flash = s.isResting ? 0 : Math.max(0, Math.cos(2 * s.angle + seed)) ** 12;
   const inner = shrunk(0.7), glint = shrunk(0.32).map((p) => ({ x: p.x - 1.2, y: p.y + 1.2 }));
   const xs = s.points.map((p) => p.x), ys = s.points.map((p) => p.y);
   const bounds = { x: Math.min(...xs) - PX, y: Math.min(...ys) - PX, w: Math.max(...xs) - Math.min(...xs) + 2 * PX, h: Math.max(...ys) - Math.min(...ys) + 2 * PX };
@@ -76,8 +76,14 @@ function drawShard(ctx, s) {
     if (FX.insidePolygon(glint, p)) return tone(blend(look.body, WHITE, 0.6), 1.1, g, 0.95 * a);
     if (s.hasLabel) return tone(iy % 4 === 0 ? look.stripe : look.label, 0.95, g, a);
     const light = 0.85 + 0.3 * ((p.y - centre.y) - (p.x - centre.x)) / (s.radius * 4 + 1);   // brighter toward the upper left
-    return tone(look.body, light, g, 0.88 * a);
+    return tone(look.body, light + flash * 0.65, g, 0.88 * a);
   });
+  if (flash > 0.55 && s.radius > 3) {
+    ctx.globalAlpha = flash * a;
+    ctx.fillStyle = '#fff9e6';
+    ctx.fillRect(-4, 0, 9, 1);
+    ctx.fillRect(0, -4, 1, 9);
+  }
   ctx.restore();
 }
 
@@ -91,53 +97,97 @@ function drawDroplet(ctx, d) {
 
 // MARK: Spit
 
+function bead(ctx, x, y, r, stretch = 1) {
+  ctx.beginPath();
+  ctx.ellipse(x, y, r, r * stretch, 0, 0, 2 * Math.PI);
+  ctx.fillStyle = 'rgba(190,213,205,0.56)';
+  ctx.fill();
+  ctx.lineWidth = 0.65;
+  ctx.strokeStyle = 'rgba(42,65,68,0.55)';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x - r * 0.32, y + r * stretch * 0.36, r * 0.28, 0, 2 * Math.PI);
+  ctx.fillStyle = '#faffff';
+  ctx.fill();
+}
+
 function drawGlob(ctx, g) {
-  const k = globProgress(g);
-  const r = (1.6 + 2.6 * k * k) * PX;                      // grows as it nears the glass
-  const p = globPosition(g);
-  wetBlob(ctx, p, r + PX, 1, 7, () => 1);
-  for (let i = 1; i <= 3; i++) {                           // a few specks trailing behind
-    const back = k - i * 0.035;
-    if (back <= 0) continue;
-    const t = globPosition({ ...g, age: back * g.flight });
-    FX.block(ctx, { x: t.x, y: t.y + (i % 2) * PX }, { cells: 1, cell: PX, color: tone(SPIT.body, 0.9, 0, 0.85) });
+  const k = globProgress(g), p = globPosition(g);
+  const r = (1.6 + 3.6 * k * k) * PX;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(Math.atan2(g.target.y - g.start.y + Math.PI * g.arc * Math.cos(Math.PI * k), g.target.x - g.start.x));
+  ctx.scale(1.6 - 0.5 * k, 1);
+  bead(ctx, 0, 0, r);
+  for (let i = 1; i <= 3; i++) bead(ctx, -r * (1 + i * 0.86), (i % 2) * r * 0.3, r / (i + 2));
+  ctx.restore();
+}
+
+// The lower rim flows directly into each trail, with no stroke across the join.
+function liquid(ctx, s) {
+  const spread = 1 - Math.exp(-s.age * 20);
+  const r = s.radius * (0.36 + 0.64 * spread + 0.23 * Math.sin(s.age * 24) * Math.exp(-s.age * 6));
+  const h = r * (0.9 + 0.045 * s.age);
+  for (const sp of s.specks) bead(ctx, sp.dx * spread, sp.dy * spread - sp.cells * s.age, sp.cells * .85);
+  const film = ctx.createRadialGradient(-.3*r, .35*h, .05*r, 0, 0, 1.6*r);
+  film.addColorStop(0, 'rgba(246,255,249,0.85)');
+  film.addColorStop(.58, 'rgba(183,208,198,0.61)');
+  film.addColorStop(1, 'rgba(145,184,179,0.66)');
+  ctx.beginPath();
+  for (let i = 0; i <= 28; i++) {
+    const a = i * Math.PI / 28;
+    const wave = 1 + Math.sin(a) * (.13 * Math.sin(3*a + s.radius) + .08 * Math.cos(7*a + spread));
+    ctx.lineTo(r * wave * Math.cos(a), h * wave * Math.sin(a));
+  }
+  ctx.bezierCurveTo(-r, -.54*h, -.9*r, -.65*h, -.85*r, -.7*h);
+  const tips = [];
+  for (const d of s.drips) {
+    const x = d.dx * r / s.radius;
+    const depth = h * Math.sqrt(1 - (x / r) ** 2);
+    const length = Math.max(0, dripLength(s, d) - depth);
+    const k = Math.min(1, length / 8);
+    const w = d.width * k, root = Math.min(.17*r, w * 1.35);
+    const tip = x + Math.sin(length / 15 + x) * w * .56;
+    const y = -depth - length;
+    ctx.quadraticCurveTo(x - .19*r, -depth + h*.08, x - root, -depth);
+    if (!k) continue;
+    ctx.bezierCurveTo(x + .1*w, -depth - length*.22, tip - .56*w, y + length*.24, tip - w, y);
+    ctx.bezierCurveTo(tip - 1.6*w, y - 2.8*w, tip + 1.6*w, y - 2.8*w, tip + w, y);
+    ctx.bezierCurveTo(tip + .56*w, y + length*.24, x - .1*w, -depth - length*.22, x + root, -depth);
+    tips.push({ x, tip, depth, y, w });
+  }
+  ctx.bezierCurveTo(.9*r, -.7*h, r, -.5*h, r, 0);
+  ctx.closePath();
+  ctx.fillStyle = film; ctx.fill();
+  ctx.lineWidth = .8; ctx.strokeStyle = 'rgba(47,76,76,0.65)'; ctx.stroke();
+  ctx.strokeStyle = '#f6ffff'; ctx.lineCap = 'round';
+  for (const { x, tip, depth, y, w } of tips) {
+    ctx.beginPath(); ctx.moveTo(x - w*.5, -depth + w);
+    ctx.lineTo(tip - w*.42, y - w);
+    ctx.lineWidth = w*.32; ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(-.12*r, .02*h, .67*r, 1.53, 2.56);
+  ctx.lineWidth = .105*r; ctx.stroke();
+  for (let i = 0; i < 7; i++) {
+    bead(ctx, r * .63 * Math.sin(i * 5), r * .45 * Math.cos(i * 4) + s.age * .5, .6 + hash(i, 2) * 1.1);
   }
 }
 
-/** A wet, glossy blob of spit with bubbles; `shape(angle)` scales the radius for an irregular outline. */
-function wetBlob(ctx, c, radius, alpha, salt, shape) {
-  const reach = radius * 1.3;
-  FX.paint(ctx, { x: c.x - reach, y: c.y - reach, w: 2 * reach, h: 2 * reach }, { cell: PX }, (p, ix, iy) => {
-    const dx = p.x - c.x, dy = p.y - c.y;
-    const rr = radius * shape(Math.atan2(dy, dx));
-    const d = Math.hypot(dx, dy) / rr;
-    if (d > 1) return null;
-    const g = grain(ix, iy, salt) * GRAIN;
-    if (d > 0.8) return tone(SPIT.rim, 1, g, 0.8 * alpha);
-    const hx = (dx + rr * 0.3) / rr, hy = (dy - rr * 0.3) / rr;
-    if (hx * hx + hy * hy < 0.06) return tone(SPIT.foam, 1.1, g, 0.95 * alpha);                 // glossy highlight
-    if (hash(ix, iy, salt + 1) > 0.93) return tone(SPIT.bubble, 1, g, 0.9 * alpha);             // tiny bubbles
-    return tone(SPIT.body, dome(dx / rr, dy / rr) * 1.2, g, 0.82 * alpha);
-  });
-}
-
+// Composite the highlights and the film together so fading cannot expose overlaps.
+let filmLayer;
 function drawSplat(ctx, s) {
-  const a = splatAlpha(s);
-  const salt = Math.round(s.radius * 100);
-  for (const d of s.drips) {                                // drips run down from the blob
-    const len = dripLength(s, d);
-    if (len <= PX) continue;
-    const x = s.pos.x + d.dx, half = d.width * PX * 0.5 + 0.01;
-    FX.paint(ctx, { x: x - PX * 2, y: s.pos.y - len - PX, w: PX * 4, h: len + PX }, { cell: PX }, (p, ix, iy) => {
-      if (Math.abs(p.x - x) > half || p.y > s.pos.y || p.y < s.pos.y - len) return null;
-      return tone(p.x < x ? blend(SPIT.body, WHITE, 0.4) : SPIT.body, 1, grain(ix, iy, salt) * GRAIN, 0.82 * a);
-    });
-    wetBlob(ctx, { x, y: s.pos.y - len }, d.width * PX + PX * 0.8, a, salt + 3, () => 1);
-  }
-  wetBlob(ctx, s.pos, s.radius + PX, a, salt, (ang) => 1 + 0.14 * Math.sin(3 * ang + salt) + 0.08 * Math.sin(5 * ang + salt * 2));
-  for (const sp of s.specks) {
-    FX.block(ctx, { x: s.pos.x + sp.dx, y: s.pos.y + sp.dy }, { cells: sp.cells, cell: PX, color: tone(SPIT.body, 0.9, 0, 0.8 * a) });
-  }
+  const scale = Math.abs(ctx.getTransform().a);
+  const w = Math.ceil(86 * scale), h = Math.ceil(144 * scale);
+  if (!filmLayer || filmLayer.width !== w || filmLayer.height !== h) filmLayer = new OffscreenCanvas(w, h);
+  const g = filmLayer.getContext('2d');
+  g.resetTransform();
+  g.clearRect(0, 0, w, h);
+  g.setTransform(scale, 0, 0, scale, 42 * scale, 102 * scale);
+  liquid(g, s);
+  ctx.save();
+  ctx.globalAlpha *= splatAlpha(s);
+  ctx.drawImage(filmLayer, s.pos.x - 42, s.pos.y - 102, w / scale, h / scale);
+  ctx.restore();
 }
 
 // MARK: Smoke and burns

@@ -2,7 +2,7 @@
 //  smoke:  takes a cigarette out of the pocket, lights it, three drags, then presses the butt out on the screen.
 //  hookah: puts a hookah down beside itself, sits, and takes long pulls; every exhaled cloud hangs for 5 s.
 import { MascotRig, Side, lerp } from './geometry.mjs';
-import { aimAtMouth, bump, ease, easeOutBack, mouthSwing, seg, swing } from './motion.mjs';
+import { aimAtMouth, bump, ease, easeOutBack, mouthSwing, raisedGrip, seg, swing } from './motion.mjs';
 import { mirrored, newFoot, newPose } from './pose.mjs';
 import { HOOKAH_SMOKE_LIFETIME } from './shatter.mjs';
 
@@ -25,8 +25,8 @@ export const SMOKE = (() => {
 })();
 
 const CIG_HOLD = 0.7;          // arm swing between drags, cigarette upright beside the body
-const CIG_BELLY = -0.5;        // both hands meet in front of the belly to light it
-const LIGHTER_SWING = -0.72;
+const CIG_BELLY = -1.22;        // both hands meet in front of the belly to light it
+const LIGHTER_SWING = -0.56;
 const CIG_PRESS = 1.35;        // arm straight out toward the screen
 const LIT_GLOW = 0.45;
 
@@ -34,8 +34,9 @@ export function smoke(t, side, base) {
   const T = SMOKE, p = newPose(base);
   const work = Side.fromSign(side), support = Side.other(work), rest = MascotRig.restSwing;
   const arm = (a) => swing(work, a);
-  const atMouth = mouthSwing('cigarette');
-  const mouthAngle = aimAtMouth(mirrored(arm(atMouth), side));
+  const bend = side * 1.88;
+  const { swingAngle: atMouth, angle } = raisedGrip('cigarette', work, bend);
+  const mouthAngle = side * angle;
   const cig = {
     kind: 'cigarette', side: work, angle: 0, scale: ease(seg(t, 0.45, 0.7)), time: t,
     burnt: seg(t, T.firstPuff, T.puffsEnd), glow: 0, depth: 0,
@@ -69,6 +70,7 @@ export function smoke(t, side, base) {
   } else if (t < T.firstPuff) {                                // cigarette to the lips, lighter away
     const k = ease(seg(t, T.toMouth, T.firstPuff));
     const away = ease(seg(t, T.toMouth, T.toMouth + 0.4));
+    p.elbowBend[work] = bend * k;
     p.hands[work] = arm(lerp(CIG_BELLY, atMouth, k));
     p.hands[support] = swing(support, lerp(LIGHTER_SWING, rest, away));
     cig.angle = side * lerp(-HALF_PI, mouthAngle, k);
@@ -76,7 +78,7 @@ export function smoke(t, side, base) {
     lighter.scale = 1 - away;
     p.tilt = side * 0.05 * (1 - k);
   } else if (t < T.puffsEnd) {
-    cigaretteDrag(p, cig, (t - T.firstPuff) % T.cycle, { side, arm, atMouth, mouthAngle });
+    cigaretteDrag(p, cig, (t - T.firstPuff) % T.cycle, { side, arm, atMouth, mouthAngle, bend });
   } else if (t < T.pressStart) {                               // arm out toward the viewer
     const k = ease(seg(t, T.puffsEnd, T.pressStart));
     p.hands[work] = arm(lerp(CIG_HOLD, CIG_PRESS, k));
@@ -108,11 +110,15 @@ export function smoke(t, side, base) {
 }
 
 /** One drag, `u` = time since it started: inhale at the lips (ember flares), lower the hand, blow the smoke out. */
-function cigaretteDrag(p, cig, u, { side, arm, atMouth, mouthAngle }) {
+function cigaretteDrag(p, cig, u, { side, arm, atMouth, mouthAngle, bend }) {
   const T = SMOKE;
+  const next = cig.time - u < T.puffsEnd - 1.5 * T.cycle;
+  const lift = next ? ease(seg(u, T.cycle - 0.48, T.cycle)) : 0;
+  const lower = ease(seg(u, T.inhaleEnd, T.lowerEnd));
+  p.elbowBend[cig.side] = bend * (1 - lower + lift);
   if (u < T.inhaleEnd) {
     const k = ease(seg(u, 0, T.inhaleEnd));
-    p.hands[cig.side] = arm(atMouth - 0.03 * k);
+    p.hands[cig.side] = arm(atMouth);
     cig.angle = side * mouthAngle;
     cig.glow = lerp(LIT_GLOW, 1, ease(seg(u, 0, 0.3)));
     p.squash = -0.025 * k;                                     // chest fills
@@ -120,15 +126,15 @@ function cigaretteDrag(p, cig, u, { side, arm, atMouth, mouthAngle }) {
     p.tilt = -side * 0.03 * k;
     return;
   }
-  const k = ease(seg(u, T.inhaleEnd, T.lowerEnd));
+  const k = lower - lift;
   p.hands[cig.side] = arm(lerp(atMouth, CIG_HOLD, k));
   cig.angle = side * lerp(mouthAngle, -0.15, k);
-  cig.glow = lerp(1, LIT_GLOW, k);
-  p.squash = -0.025 * (1 - k);
+  cig.glow = lerp(1, LIT_GLOW, lower);
+  p.squash = -0.025 * (1 - lower);
   p.shift.y = 1.2 * (1 - ease(seg(u, T.lowerEnd, T.lowerEnd + 0.4)));
   p.face.mouthOpen = 0.32 * bump(u, T.exhaleAt - 0.1, T.exhaleAt + 0.6);
   p.tilt = side * 0.05 * bump(u, T.exhaleAt - 0.1, T.exhaleAt + 0.7);   // head back while blowing
-  p.effects.emberSmoke = ease(seg(u, T.lowerEnd, T.lowerEnd + 0.3));
+  p.effects.emberSmoke = ease(seg(u, T.lowerEnd, T.lowerEnd + 0.3)) * (1 - lift);
 }
 
 // MARK: Hookah

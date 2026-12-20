@@ -3,7 +3,7 @@
 import { SPIT_RELEASE, STRETCH_DURATION, drinkTimeline } from './animator.mjs';
 import { BURGER_SCENE, PIZZA_SCENE } from './eating.mjs';
 import { HOOKAH, SMOKE } from './smoking.mjs';
-import { FLOAT } from './play.mjs';
+import { FLOAT, KICK_RECOVERY, SLOT_STEPS } from './play.mjs';
 
 /** Sounds `{ at, name, gain? }` every `step` seconds from `from` while before `to`. */
 const every = (from, to, step, name, gain) => {
@@ -112,6 +112,7 @@ export function soundCues(perf) {
     case 'pizza': list = pizzaSounds(); break;
     case 'slots': {
       const { rounds, stand, backUp, charge, takeoff, hit, land } = perf.slots;
+      const backStep = (charge - backUp) / SLOT_STEPS.back;
       list = [
         { at: 0.6, name: 'thud', gain: 0.55 },
         ...rounds.flatMap(({ pull, spin, stop, win }) => [
@@ -123,15 +124,20 @@ export function soundCues(perf) {
           { at: stop, name: win ? 'chime' : 'clack' },
         ]),
         { at: stand + 0.5, name: 'stomp' },
-        ...every(backUp + 0.14, charge, 0.24, 'step', 0.65),
-        ...every(charge + 0.12, takeoff, 0.14, 'step', 1.25),
+        ...every(backUp + backStep, charge, backStep, 'step', 0.65),
+        ...every(charge, takeoff, (takeoff - charge) / SLOT_STEPS.charge, 'step', 1.25),
         { at: takeoff, name: 'whoosh' },
         { at: hit, name: 'punch', gain: 1.2 },
         { at: hit, name: 'shatter' },
-        { at: hit + 0.46, name: 'land' },
+        { at: hit + 0.055, name: 'clack', gain: 0.8 },
+        { at: hit + KICK_RECOVERY, name: 'land' },
+        { at: hit + 0.82, name: 'glassTick' },
         { at: land, name: 'cabinetCrash' },
         { at: land + 0.18, name: 'scrape' },
-        { at: land + 0.36, name: 'clack', gain: 0.75 },
+        { at: land + 0.21, name: 'stomp', gain: 0.64 },
+        { at: land + 0.34, name: 'clack', gain: 0.75 },
+        { at: land + 0.54, name: 'clack', gain: 0.45 },
+        { at: land + 0.73, name: 'glassTick', gain: 0.6 },
       ];
       break;
     }
@@ -140,7 +146,12 @@ export function soundCues(perf) {
       { at: 0.58, name: 'grab', gain: 0.75 },
       ...FLOAT.catches.map((at) => ({ at, name: 'vinylCreak' })),
       { at: FLOAT.on, name: 'pop', gain: 0.65 },
-      { at: FLOAT.settle, name: 'land' },
+      { at: FLOAT.floor, name: 'land' },
+      { at: FLOAT.jump, name: 'jump' },
+      { at: FLOAT.kick, name: 'boing', gain: 0.85 },
+      { at: FLOAT.jump + 0.6, name: 'land' },
+      { at: FLOAT.kick + 0.58, name: 'boing', gain: 0.45 },
+      { at: FLOAT.kick + 0.91, name: 'boing', gain: 0.2 },
     ]; break;
     default: list = [];
   }

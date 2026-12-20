@@ -2,7 +2,7 @@
 // (rules in runaway.mjs). Every time it slips away the mascot trolls the user with a phrase from his pool; the voice
 // and the talking face come from the mascot's own window, the caption is shown here in the bubble.
 import { PHRASE_CLIPS } from '../src/phrase-clips.mjs';
-import { ShuffleBag } from '../src/talk.mjs';
+import { randomPhrase } from '../src/talk.mjs';
 import { TRIGGER_PHRASES } from '../src/triggers.mjs';
 import { canBeClicked, phaseAt, step } from './runaway.mjs';
 
@@ -14,6 +14,7 @@ const TAUNT_GAP = 0.5;
 const api = window.quitDialog;
 const quit = document.getElementById('quit');
 const stay = document.getElementById('stay');
+const subtitles = new URLSearchParams(location.search).get('subtitles') === 'true';
 const caption = document.getElementById('text');
 const clock = () => performance.now() / 1000;
 const startedAt = clock();
@@ -23,10 +24,7 @@ let last = clock();
 let quietUntil = 0;                // no new phrase before this moment, so one never cuts off the last
 
 const clipsByKey = new Map(PHRASE_CLIPS.map((clip) => [clip.key, clip]));
-const bag = (trigger) => new ShuffleBag((TRIGGER_PHRASES[trigger] ?? []).map((key) => clipsByKey.get(key)).filter(Boolean));
-const opening = bag('quitAttempt');
-const taunts = bag('quitTaunt');
-const giveUp = bag('quitGiveUp');
+const pick = (trigger) => clipsByKey.get(randomPhrase(TRIGGER_PHRASES[trigger]));
 
 const area = () => ({ x: MARGIN, y: MARGIN, w: window.innerWidth - 2 * MARGIN, h: window.innerHeight - 2 * MARGIN });
 const size = () => ({ w: quit.offsetWidth, h: quit.offsetHeight });
@@ -39,14 +37,14 @@ function place() {
 /** The mascot says `clip` (his window plays it) and the bubble here shows its text. */
 function speak(clip) {
   if (!clip) return;
-  caption.textContent = clip.text;
+  if (subtitles) caption.textContent = clip.text;
   api.say(clip.key);
   quietUntil = clock() + clip.duration + TAUNT_GAP;
 }
 
 /** A jump: a fresh taunt, unless he is still finishing the last one. */
 function taunt() {
-  if (clock() >= quietUntil) speak(taunts.next());
+  if (clock() >= quietUntil) speak(pick('quitTaunt'));
 }
 
 function frame() {
@@ -61,7 +59,7 @@ function frame() {
   place();
   if (phaseAt(elapsed) === 'tired' && !quit.classList.contains('tired')) {
     quit.classList.add('tired');
-    speak(giveUp.next());
+    speak(pick('quitGiveUp'));
   }
 }
 
@@ -86,5 +84,5 @@ window.addEventListener('keydown', (e) => {
 center = { x: window.innerWidth / 2, y: window.innerHeight / 2 + 150 };
 place();
 stay.focus();
-speak(opening.next());
+speak(pick('quitAttempt'));
 requestAnimationFrame(frame);

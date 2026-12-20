@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Config } from '../src/geometry.mjs';
-import { ShatterWorld, SPLAT_LIFETIME } from '../src/shatter.mjs';
+import { ShatterWorld, SPLAT_LIFETIME, dripLength } from '../src/shatter.mjs';
 
 const world = (seed = 11) => new ShatterWorld({ floor: 20, bounds: { minX: 0, maxX: 900 }, seed });
 const run = (w, seconds, dt = 1 / 120) => { for (let t = 0; t < seconds; t += dt) w.step(dt); };
@@ -48,4 +48,37 @@ test('spit flies, splats on the glass and dries up', () => {
   assert.equal(w.splats.length, 1);
   run(w, SPLAT_LIFETIME);
   assert.ok(w.isEmpty);
+});
+
+test('a neck-first bottle breaks at contact and hard bounces produce spaced chimes', () => {
+  const w = world();
+  const sounds = [];
+  let frame = 0;
+  w.onSound = (name) => sounds.push({ name, frame });
+  w.throwBottle('beer', { x: 450, y: w.floor + 30 }, { x: 0, y: -10 }, Math.PI);
+  for (; frame < 240; frame++) w.step(1 / 120);
+  assert.deepEqual(sounds[0], { name: 'shatter', frame: 0 });
+  assert.ok(sounds.length > 1);
+  for (const [i, sound] of sounds.slice(1).entries()) {
+    assert.equal(sound.name, 'glassTick');
+    assert.ok(sound.frame - sounds[i].frame >= 10);
+  }
+});
+
+test('splat trails start late, flow down without reversing, and stop within the cleared region', () => {
+  const w = world();
+  w.launchSpit({ x: 100, y: 100 }, { x: 120, y: 300 });
+  run(w, 0.8);
+  const [s] = w.splats;
+  assert.equal(s.drips.length, 3);
+  for (const d of s.drips) {
+    assert.equal(dripLength({ age: d.delay }, d), 0);
+    let last = 0;
+    for (let age = 0; age < SPLAT_LIFETIME; age += 1 / 60) {
+      const length = dripLength({ age }, d);
+      assert.ok(length >= last && length + 2 * d.width < 100);
+      last = length;
+    }
+    assert.ok(last > 15);
+  }
 });

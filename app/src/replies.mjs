@@ -1,6 +1,6 @@
 // Answers to what the user says into the microphone. Each rule pairs triggers (word stems and whole phrases) with the
 // meme phrases that answer them best; the longest matching trigger wins, so «как у тебя дела» beats a
-// lone «как». Within a rule the answers take turns, and the last answer is never repeated back to back. Pure logic.
+// lone «как». Each match returns the full set of suitable answers. Pure logic.
 
 /** Letters and digits of any script are word characters here: `\b` in a trigger is the edge of such a word
  *  (the regexp `\b` only knows Latin letters and would never match inside Russian text). */
@@ -12,13 +12,13 @@ const rule = (topic, phrases, ...sources) => ({ topic, phrases, triggers: source
 /** Ordered by priority: on equal scores the earlier rule wins. Keys come from src/phrase-clips.mjs. */
 export const REPLY_RULES = [
   // talking to him
-  rule('areYouThere', ['ty_tut'], '\\bты тут', '\\bты здесь', '\\bты где', '\\bспишь\\b', '\\bне спишь',
+  rule('areYouThere', ['ty_tut', 'na_svyazi', 'zhivoy'], '\\bты тут', '\\bты здесь', '\\bты где', '\\bспишь\\b', '\\bне спишь',
     '\\bты (меня )?(не )?слышишь', '\\bты на связи', '\\bна связи\\b', '^алло$', '^ау$', '^эй$'),
   rule('no', ['pochemu', 'shcheki'], '^нет( спасибо)?$', '\\bне хочу', '\\bне буду', '\\bне (совсем |очень )?соглас(ен|на)\\b'),
-  rule('greeting', ['ty_tut', 'habibi', 'privet', 'rebyata'],
+  rule('greeting', ['ty_tut', 'habibi', 'privet', 'rebyata', 'na_svyazi', 'zhirny'],
     '\\bпривет', '\\bздравств', '\\bздоров(о|а)\\b', '\\bхай\\b', '\\bсалам', '\\bдобр(ое|ый|ой) (утро|день|вечер)', '\\bхелло', '\\bприветик'),
-  rule('meet', ['pavlov'], '\\bменя зовут', '\\bпознаком', '\\bрад знакомств', '\\bприятно познаком', '\\bя андрей', '\\bвзаимно'),
-  rule('howAreYou', ['normalno', 'zhivoy', 'vse_budet', 'normaldy'],
+  rule('meet', ['pavlov', 'druzhit'], '\\bменя зовут', '\\bпознаком', '\\bрад знакомств', '\\bприятно познаком', '\\bя андрей', '\\bвзаимно'),
+  rule('howAreYou', ['normalno', 'zhivoy', 'vse_budet', 'normaldy', 'nu_voznya'],
     '\\bкак (у тебя )?дела', '\\bкак ты\\b', '\\bкак сам', '\\bкак жизнь', '\\bкак поживаешь', '\\bкак себя чувствуешь',
     '\\bты как\\b', '\\bчто нового', '\\bкак (оно|настроение)', '\\bче как\\b'),
   rule('fine', ['normaldy', 'krasavchik', 'vse_budet'],
@@ -29,13 +29,13 @@ export const REPLY_RULES = [
   rule('thanks', ['krasavchik', 'imenno', 'habibi'],
     '\\bспасибо( большое)?\\b', '\\bбольшое спасибо', '\\bблагодарю', '\\bвыручил'),
   rule('praise', ['krasavchik', 'imenno', 'normaldy'], '\\bмолодец', '\\bкруто', '\\bкласс(но)?\\b', '\\bкайф', '\\bсупер\\b', '\\bохуенн', '\\bзаебись', '\\bогонь'),
-  rule('humor', ['normaldy', 'mama_ptica', 'shut_master', 'sverchki'],
+  rule('humor', ['normaldy', 'mama_ptica', 'shut_master', 'sverchki', 'klyuch', 'palaich', 'parashyut'],
     '\\bрасскажи (анекдот|шутку|что[ -]нибудь смешное)', '\\bрассмеши( меня)?', '\\bпошути', '\\bзнаешь анекдот'),
-  rule('chat', ['normalno', 'druzhit', 'ty_tut', 'nu_voznya'],
+  rule('chat', ['normalno', 'druzhit', 'ty_tut', 'nu_voznya', 'na_svyazi', 'tiktoker', 'normaldy'],
     '\\b(давай |хочу )?(поболтаем|поболтать|пообщаемся|пообщаться|поговорим|поговорить)( немного| с тобой| со мной)?$',
     '\\bпоговори со мной', '\\bмне скучно'),
   rule('notFunny', ['sverchki', 'podozritelno', 'kommentirovat'], '\\b(совсем )?не (очень )?смешно', '\\bшутка не зашла'),
-  rule('laugh', ['normaldy', 'tancuem', 'shut_master'], '\\bха[ -]ха', '\\bхаха', '\\bсмешно', '\\bржу', '\\bлол\\b', '\\bугар'),
+  rule('laugh', ['normaldy', 'tancuem', 'shut_master', 'habibi'], '\\bха[ -]ха', '\\bхаха', '\\bсмешно', '\\bржу', '\\bлол\\b', '\\bугар'),
   rule('bye', ['bayu', 'zavtra'], '^(всем )?пока([ -]пока| удачи)?$', '\\bдо свидания', '\\bспокойной ночи', '\\bя спать', '\\bпошел спать', '\\bдо завтра', '\\bувидимся', '\\bдо встречи'),
 
   // rudeness
@@ -50,7 +50,7 @@ export const REPLY_RULES = [
     '\\bотвали', '\\bотъебись', '\\bуйди', '\\bурод', '\\bсволоч', '\\bскотин', '\\bтварь', '\\bненавижу'),
   rule('shutUp', ['molchat', 'no', 'ne_govori'], '\\bзаткни', '\\bзамолчи', '\\bмолчи', '\\bзавали', '\\bтихо\\b', '\\bхватит', '\\bстоп\\b', '\\bне ори'),
   rule('sour', ['kislyy', 'krasny'], '\\bкислый', '\\bгрустный ты', '\\bчто кислый', '\\bчто такой красный', '\\bпокраснел', '\\bкрасный'),
-  rule('angry', ['psihopat', 'zaebal', 'aaa'], '\\bпсих', '\\bзлой', '\\bбесишь', '\\bдостал', '\\bзаебал', '\\bнадоел', '\\bагресс'),
+  rule('angry', ['psihopat', 'zaebal', 'aaa', 'polnaya'], '\\bпсих', '\\bзлой', '\\bбесишь', '\\bдостал', '\\bзаебал', '\\bнадоел', '\\bагресс'),
 
   // feelings
   rule('scared', ['ne_volnuysya', 'angel', 'vse_budet'],
@@ -60,15 +60,15 @@ export const REPLY_RULES = [
   rule('lifeIsHard', ['zhizn', 'den_shestoy', 'monitor'], '\\bжизнь (дерьмо|говно|отстой|боль)', '\\bвсе плохо', '\\bнеудач', '\\bне везет', '\\bпроигрыва'),
   rule('love', ['angel', 'detka', 'druzhit'], '\\bлюблю тебя', '\\bлюблю\\b', '\\bлюбов', '\\bнравишься', '\\bмилый', '\\bмилаш', '\\bобним', '\\bпоцелу', '\\bскучаю'),
   rule('friends', ['druzhit', 'tiktoker', 'dron'], '\\bдавай дружить', '\\bдружи', '\\bбудешь (моим )?другом', '\\bдруг\\b', '\\bбратан', '\\bбратик', '\\bбро\\b', '\\bкореш'),
-  rule('surprise', ['nihuya', 'ne_byvaet', 'zhestko', 'pizdec', 'eto_on'],
+  rule('surprise', ['nihuya', 'ne_byvaet', 'zhestko', 'pizdec', 'eto_on', 'polnaya', 'o_blyat'],
     '\\bничего себе', '\\bне может быть', '\\bда ладно', '\\bвау\\b', '\\bого\\b', '\\bофиге', '\\bжесть', '\\bжестко', '\\bкапец', '\\bохренеть'),
   rule('really', ['ne_byvaet', 'imenno'], '\\bправда\\b', '\\bсерьезно', '\\bреально\\b', '\\bчестно\\b', '\\bне врешь', '\\bты (врешь|пиздишь)'),
   rule('yes', ['imenno', 'normaldy'], '^(да|ага|точно|именно|конечно|да[ -]да|да конечно)$', '\\b(?<!не )соглас(ен|на)\\b'),
 
   // his life: money, gambling, the law
-  rule('broke', ['babok', 'den_shestoy'], '\\bнет денег', '\\bбез денег', '\\bбедн', '\\bнищ', '\\bкредит', '\\bдолг(и|ов|а)?\\b', '\\bпроиграл', '\\bпросрал'),
-  rule('won', ['millionov', 'maks_summa', 'krasavchik'], '\\bвыиграл', '\\bвыигрыш', '\\bзанос', '\\bджекпот', '\\bповезло'),
-  rule('betting', ['stavki', 'levov'], '\\bставк', '\\bставить', '\\bставлю', '\\bпоставь', '\\bказино', '\\bна казино', '\\bфутбол', '\\bматч', '\\bбукмекер', '\\bслоты', '\\bрулетк'),
+  rule('broke', ['babok', 'den_shestoy', 'pizdec', 'zhizn'], '\\bнет денег', '\\bбез денег', '\\bбедн', '\\bнищ', '\\bкредит', '\\bдолг(и|ов|а)?\\b', '\\bпроиграл', '\\bпросрал'),
+  rule('won', ['millionov', 'maks_summa', 'krasavchik', 'babki', 'vozna'], '\\bвыиграл', '\\bвыигрыш', '\\bзанос', '\\bджекпот', '\\bповезло'),
+  rule('betting', ['stavki', 'levov', 'vozna', 'kashiki'], '\\bставк', '\\bставить', '\\bставлю', '\\bпоставь', '\\bказино', '\\bна казино', '\\bфутбол', '\\bматч', '\\bбукмекер', '\\bслоты', '\\bрулетк'),
   rule('money', ['babki', 'millionov', 'maks_summa', 'vozna'],
     '\\bденьг', '\\bденег', '\\bбабк', '\\bбабл', '\\bбабос', '\\bзарплат', '\\bдоллар', '\\bрубл', '\\bмиллион', '\\bбогат', '\\bзаработ'),
   rule('police', ['policiya', 'miliciya'], '\\bполиц', '\\bмент', '\\bмилиц', '\\bсуд(а|у|ом)?\\b', '\\bтюрьм', '\\bпосад', '\\bарест', '\\bзакон', '\\bвызову'),
@@ -79,15 +79,24 @@ export const REPLY_RULES = [
   rule('hurry', ['bystree', 'baba_bystree', 'specnaz'], '\\bбыстр', '\\bскорее', '\\bпоехали', '\\bпогнали', '\\bработай', '\\bшевелись'),
   rule('later', ['zavtra', 'poebat'], '\\bпотом\\b', '\\bзавтра', '\\bпозже', '\\bлень', '\\bне сейчас'),
   rule('doIt', ['poebat', 'zavtra', 'chto_delat'], '\\bсделай', '\\bсделаешь', '\\bсделать', '\\bнадо (сделать|работать)', '\\bзадани', '\\bдомашк'),
-  rule('work', ['monitor', 'kommentirovat', 'specnaz', 'degradaciya'], '\\bработ', '\\bкод', '\\bпрограмм', '\\bначальник', '\\bдедлайн', '\\bпроект', '\\bофис', '\\bкомпьютер'),
+  rule('work', ['monitor', 'kommentirovat', 'specnaz', 'degradaciya', 'zavtra', 'poebat'], '\\bработ', '\\bкод', '\\bпрограмм', '\\bначальник', '\\bдедлайн', '\\bпроект', '\\bофис', '\\bкомпьютер'),
   rule('like', ['klik'], '\\bлайк', '\\bподпиш', '\\bклик', '\\bколен', '\\bрепост'),
   rule('stupidity', ['degradaciya', 'dolboeb'], '\\bдеград', '\\bтупе', '\\bмозг'),
+
+  rule('sit', ['dura', 'zavtra'], '\\bсядь', '\\bсадись'),
+  rule('run', ['bystree', 'specnaz', 'tolstyy'], '\\bпобежали', '\\bбеги\\b', '\\bдавай побегаем'),
+  rule('smoke', ['zhestko', 'poebat', 'zavtra'], '\\bпокур', '\\bсигарет', '\\bкальян'),
+  rule('bruises', ['sinyaki', 'zhestko'], '\\bсиняк', '\\bшрам'),
+  rule('mishap', ['drugaya_dyrka', 'lyahov'], '\\bобделался', '\\bпукнул'),
+  rule('man', ['muzhika'], '\\bмужика\\b', '\\bмужчину\\b'),
+  rule('explicit', ['kak_chlen', 'stop'], '\\bкак (ваш|твой) член', '\\bкончаешь'),
+  rule('rudeLady', ['baba_dyrka', 'baba_suka'], '\\bбаба (дура|сука|дырка)'),
 
   // food, drink and the body
   rule('food', ['ne_zhri', 'tolstaya_morda', 'olivie'],
     '\\bесть хочу', '\\bхочу есть', '\\bчто (бы )?(съесть|поесть)', '\\bжрать', '\\bжрешь', '\\bед(а|у|ы)\\b', '\\bголод', '\\bпицц', '\\bбургер', '\\bкушать', '\\bпоесть', '\\bужин', '\\bобед', '\\bзавтрак'),
   rule('salad', ['olivie'], '\\bоливье', '\\bсалат', '\\bновый год', '\\bпраздник'),
-  rule('drink', ['vody_kofe', 'krasny', 'shcheki'], '\\bпить\\b', '\\bвыпить', '\\bвыпьем', '\\bводк', '\\bпив(о|а|ка)\\b', '\\bбуха', '\\bпьян', '\\bкофе', '\\bвод(а|ы|у)\\b', '\\bвин(о|а)\\b'),
+  rule('drink', ['vody_kofe', 'krasny', 'shcheki', 'kashiki', 'zhara', 'normaldy'], '\\bпить\\b', '\\bвыпить', '\\bвыпьем', '\\bводк', '\\bпив(о|а|ка)\\b', '\\bбуха', '\\bпьян', '\\bкофе', '\\bвод(а|ы|у)\\b', '\\bвин(о|а)\\b'),
   rule('hot', ['zhara', 'krasny'], '\\bжарко', '\\bжар(а|у|ы)\\b', '\\bдушно', '\\bлето\\b', '\\bсолнце'),
   rule('toilet', ['govno_vonyaet', 'lyahov', 'nasri', 'tualet'], '\\bговн', '\\bкакать', '\\bпукн', '\\bобосра', '\\bвоня', '\\bпахнет'),
   rule('death', ['tualet', 'zhizn'], '\\bумр', '\\bсдохн', '\\bсмерт', '\\bтуалет'),
@@ -110,8 +119,8 @@ export const REPLY_RULES = [
 
 /** No rule matched: a question gets a puzzled answer, anything else a shrug. */
 export const FALLBACK = {
-  question: { topic: 'question', phrases: ['kommentirovat', 'podozritelno', 'pochemu', 'sverchki'] },
-  statement: { topic: 'unknown', phrases: ['podozritelno', 'sverchki', 'shcheki', 'nu_voznya', 'pohuy'] },
+  question: { topic: 'question', phrases: ['kommentirovat', 'podozritelno', 'pochemu', 'sverchki', 'chto_delat', 'normalno'] },
+  statement: { topic: 'unknown', phrases: ['podozritelno', 'sverchki', 'shcheki', 'nu_voznya', 'pohuy', 'normalno', 'imenno', 'kommentirovat'] },
 };
 const QUESTION_WORDS = /^(что|че|чего|как|какой|какая|какое|какие|почему|зачем|кто|где|когда|куда|откуда|сколько|а ты)(?= |$)(?! (то|нибудь|либо)(?= |$))/u;
 const LEADING_ADDRESS = /^(?:(?:ну|слушай|эм|хм|чекушка|мелл?строй) )+/u;
@@ -151,24 +160,4 @@ export function replyTopic(text) {
   }
   if (best) return { topic: best.topic, phrases: best.phrases };
   return String(text).includes('?') || QUESTION_WORDS.test(words) ? FALLBACK.question : FALLBACK.statement;
-}
-
-/** Hands out a rule's answers in turn, skipping the phrase that was said last, whatever rule it came from. */
-export class ReplyPicker {
-  constructor() {
-    this.turn = new Map();          // topic → index of its next answer
-    this.last = null;
-  }
-
-  /** The next phrase key for `reply` ({ topic, phrases }) among those `isAvailable` accepts, or null. */
-  next(reply, isAvailable = () => true) {
-    const options = reply.phrases.filter(isAvailable);
-    if (options.length === 0) return null;
-    const start = this.turn.get(reply.topic) ?? 0;
-    let key = options[start % options.length];
-    if (key === this.last && options.length > 1) key = options[(start + 1) % options.length];
-    this.turn.set(reply.topic, options.indexOf(key) + 1);
-    this.last = key;
-    return key;
-  }
 }

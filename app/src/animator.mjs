@@ -1,7 +1,7 @@
 // Pure functions: state and time in, pose out. No DOM, so poses are testable and previewable.
 import { MascotRig, Side, lerp, rand } from './geometry.mjs';
-import { newPose, newFoot, mirrored } from './pose.mjs';
-import { aimAtMouth, bump, ease, mix, mouthSwing, seg, swing } from './motion.mjs';
+import { newPose, newFoot } from './pose.mjs';
+import { bump, ease, mix, raisedGrip, seg, swing } from './motion.mjs';
 import { HOOKAH, SMOKE, hookah, smoke } from './smoking.mjs';
 import { tipDistance } from './props.mjs';
 import { BURGER_SCENE, PIZZA_SCENE, burger, pizza } from './eating.mjs';
@@ -63,19 +63,35 @@ export function idle(t, base) {
 /** `phase` advances while moving; `dir` is +1/-1 along x. */
 export function walk(phase, dir, run, base) {
   const p = newPose(base);
-  const bob = Math.abs(Math.sin(phase)) * (run ? 5 : 2.4);
-  const lift = run ? 11 : 5.5;
-  const reach = run ? 12 : 7;
-  p.shift.y = bob;
-  p.tilt = Math.sin(phase) * (run ? 0.05 : 0.07) - dir * (run ? 0.13 : 0.035);
-  p.squash = (1 - Math.abs(Math.sin(phase))) * (run ? 0.03 : 0.015);
+  // Every half-turn starts with contact, matching the controller's footstep clock.
+  const beat = phase / Math.PI;
+  const step = beat - Math.floor(beat);
+  const stance = run ? 0.62 : 1;
+  const load = bump(step, 0, stance) ** 2;
+  const flight = bump(step, stance, 1);
+  p.shift.y = run ? 7 * flight : 2.4 * (1 - load);
+  p.tilt = -dir * (run ? 0.14 + 0.035 * load : 0.035) + 0.035 * Math.sin(phase);
+  p.squash = run ? 0.052 * load - 0.026 * flight : 0.016 * load;
   for (const side of Side.both) {
-    const ph = phase + (side === 'left' ? 0 : Math.PI);
-    const planted = -bob;
-    const up = Math.max(0, Math.cos(ph));
-    p.feet[side] = newFoot(Math.sin(ph) * reach * 0.45, up * lift + (up > 0 ? 0 : planted), up * 0.25);
+    const sign = Side.sign(side);
+    const cycle = (beat + (sign < 0 ? 0 : 1)) % 2;
+    const recovery = seg(cycle, stance, 2);
+    const sweep = cycle < stance ? 1 - 2 * cycle / stance : 2 * ease(recovery) - 1;
+    const lift = Math.sin(Math.PI * recovery) ** 2;
+    const x = dir * (run ? 5 : 3) * sweep;
+    const roll = dir * (run ? 0.57 : 0.27) * sweep;
+    // Compensate for torso lean and the shortening of the rotated leg.
+    const hip = MascotRig.hip[side];
+    const soleX = hip.x + 0.6 * x + hip.y * Math.sin(roll);
+    const y = (run ? 12 : 6) * lift - (run ? 0 : p.shift.y)
+      - Math.tan(p.tilt) * (soleX - MascotRig.centerX) * (1 + 0.6 * p.squash) / (1 - p.squash)
+      - hip.y * (1 - Math.cos(roll));
+    p.feet[side] = newFoot(x, y, (roll - x * 0.025) * 2 * sign);
     // arms swing out and in against the legs; wider and faster when running
-    p.hands[side] = run ? swing(side, 0.5 + Math.sin(ph) * 0.45) : swing(side, MascotRig.restSwing + 0.04 + Math.sin(ph + Math.PI) * 0.14);
+    const drive = Math.cos(phase - 0.28) * dir;
+    p.hands[side] = swing(side, run ? 0.53 + 0.38 * drive + sign * dir * 0.1
+      : MascotRig.restSwing + 0.06 + 0.17 * drive);
+    if (run) p.elbowBend[side] = dir * (0.76 + 0.22 * Math.sin(phase - 0.38) * sign);
   }
   return p;
 }
@@ -272,6 +288,8 @@ function stretch(t, base) {
 
 // MARK: Drinking: take the bottle out, open it, drink, shudder, sway, (sometimes) be sick, throw it away.
 
+export const RELEASE_ANGLE = -1.2;
+
 export function drinkTimeline(kind, vomits = false) {
   const [chug, gulps] = kind === 'beer' ? [4.2, 6] : [2.4, 3];        // 0.5 l: long pull, 0.2 l: three gulps
   const tl = { pull: 0.5, show: 1.3, open: 1.8, raise: 2.4, gulps, vomits };
@@ -332,10 +350,9 @@ export function drink(kind, vomits, t, side, base) {
   const rest = MascotRig.restSwing;
   const held = fist(work, 1.3);                               // arm out to the side, bottle presented
   const arm = (angle) => fist(work, angle);
-  const toRight = (pt) => mirrored(pt, side);
   const prop = { kind, side: work, angle: 0, fill: 1, capOn: true, scale: ease(seg(t, tl.pull - 0.05, tl.pull + 0.2)) };
   let hasProp = t >= tl.pull - 0.05 && t < tl.release;
-  const chug = mouthSwing(kind);
+  const { swingAngle: chug, angle: sip } = raisedGrip(kind, work);
   p.hands[work] = arm(rest); p.hands[support] = fist(support, rest);
 
   if (t < tl.pull) {                                          // reach out for the bottle
@@ -357,7 +374,7 @@ export function drink(kind, vomits, t, side, base) {
     const k = ease(seg(t, tl.open, tl.raise));
     prop.capOn = false;
     p.hands[work] = arm(lerp(1.3, chug, k));
-    prop.angle = side * lerp(-0.12, aimAtMouth(toRight(arm(chug))), k);
+    prop.angle = lerp(-side * 0.12, sip, k);
     p.hands[support] = fist(support, lerp(0.5, rest, ease(seg(t, tl.open, tl.open + 0.3))));
     p.effects.capFlight = seg(t, tl.open, tl.open + 0.7);
     p.effects.capSide = side;
@@ -368,9 +385,8 @@ export function drink(kind, vomits, t, side, base) {
     const k = seg(t, tl.raise, tl.chugEnd);
     const gulp = (Math.sin(k * tl.gulps * Math.PI * 2 - Math.PI / 2) + 1) / 2;   // 0...1 per gulp
     prop.capOn = false;
-    const tip = ease(Math.min(1, k * 3));
-    p.hands[work] = arm(chug - 0.04 * gulp);
-    prop.angle = side * (aimAtMouth(toRight(arm(chug))) + 0.15 * tip);
+    p.hands[work] = arm(chug);
+    prop.angle = sip;
     prop.fill = Math.max(0, 1 - k);
     p.tilt = side * (0.06 + 0.1 * ease(Math.min(1, k * 3))) - side * 0.025 * gulp;
     p.shift.y = -1.2 * gulp;
@@ -378,7 +394,7 @@ export function drink(kind, vomits, t, side, base) {
   } else if (t < tl.lowerEnd) {                               // bottle comes down, empty
     const k = ease(seg(t, tl.chugEnd, tl.lowerEnd));
     prop.capOn = false; prop.fill = 0;
-    prop.angle = side * lerp(aimAtMouth(toRight(arm(chug))) + 0.15, 0.0, k);
+    prop.angle = lerp(sip, 0, k);
     p.hands[work] = arm(lerp(chug, 0.6, k));
     p.tilt = side * lerp(0.16, 0, k);
   } else if (t < tl.grimaceEnd) {                             // "brrr": shudder and exhale
@@ -407,24 +423,37 @@ export function drink(kind, vomits, t, side, base) {
     prop.capOn = false; prop.fill = 0;
     p.hands[work] = arm(lerp(0.6, 2.7, k));
     prop.angle = side * lerp(-0.05, 0.9, k);
-    p.tilt = side * 0.18 * k + Math.sin(t * 4.2) * 0.04 * (1 - k);
-    p.effects.dizzy = 0.8 * (1 - k);
+    const sway = tl.vomits ? 0 : Math.sin(t * 4.2) * (1 - k);
+    p.tilt = side * 0.18 * k + 0.1 * sway;
+    p.shift.x = 3 * sway;
+    p.effects.dizzy = (tl.vomits ? 0.6 : 1) * (1 - k);
   } else if (t < tl.release) {                                // the throw
     const k = ease(seg(t, tl.windupEnd, tl.release));
     prop.capOn = false; prop.fill = 0;
     p.hands[work] = arm(lerp(2.7, 1.45, k));
-    prop.angle = side * lerp(0.9, -1.2, k);
+    prop.angle = side * lerp(0.9, RELEASE_ANGLE, k);
     p.tilt = side * lerp(0.18, -0.2, k);
     p.shift.y = 2 * k;
   } else {                                                    // follow-through, pleased with itself
     const k = seg(t, tl.release, tl.end);
     const settle = ease(seg(t, tl.release, tl.release + 0.5));
     p.hands[work] = arm(lerp(1.45, rest, settle));
-    p.tilt = side * lerp(-0.2, 0, settle) + Math.sin(t * 4.2) * 0.05 * (1 - k);
+    p.tilt = side * lerp(-0.2, 0, settle) + Math.sin(t * 4.2) * 0.05 * settle * (1 - k);
     p.effects.dizzy = 0.6 * (1 - k);
-    p.shift.y = 3 * bump(t, tl.release + 0.5, tl.release + 0.75);       // hiccup bounce
+    p.shift.y = 2 * (1 - settle) + 3 * bump(t, tl.release + 0.5, tl.release + 0.75);       // hiccup bounce
     p.squash = 0.03 * bump(t, tl.release + 0.5, tl.release + 0.75);
     hasProp = false;
+  }
+  if (t >= tl.vomitEnd) {
+    const wind = ease(seg(t, tl.vomitEnd, tl.windupEnd));
+    const snap = ease(seg(t, tl.windupEnd, tl.release));
+    const recover = 1 - ease(seg(t, tl.release, tl.release + 0.56));
+    const brace = wind * (1 - snap);
+    p.shift.x += side * (-6 * brace + 8 * snap * recover);
+    p.squash += 0.065 * brace - 0.028 * snap * recover;
+    p.feet[support] = newFoot(0, 7 * snap * recover, -0.32 * snap * recover);
+    const balance = tl.vomits ? 0 : (0.25 + 0.15 * Math.sin(t * 4.2)) * (1 - wind);
+    p.hands[support] = fist(support, rest + balance + 0.4 * brace + 0.92 * snap * recover);
   }
   p.prop = hasProp ? prop : null;
   if (tl.vomits) {

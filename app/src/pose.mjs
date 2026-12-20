@@ -32,6 +32,7 @@ export function newPose(face = newFace()) {
     tilt: 0,                     // radians around `pivot`, + = counter-clockwise
     pivot: { x: 60, y: 0 },
     squash: 0,                   // + squat (wider, shorter), - stretched
+    elbowBend: { left: 0, right: 0 },
     hands: { left: { ...MascotRig.restHand.left }, right: { ...MascotRig.restHand.right } },
     feet: { left: newFoot(), right: newFoot() },
     prop: null,                  // held item { kind, side, angle, scale, ... } (bottle: fill, capOn; cigarette: burnt, glow, depth)
@@ -56,12 +57,13 @@ export function blendPoses(a, b, k) {
   const lerp = (x, y) => x + (y - x) * k;
   const mixPt = (p, q) => ({ x: lerp(p.x, q.x), y: lerp(p.y, q.y) });
   const shiftA = shiftAround(a, b.pivot);
-  const out = { ...b, hands: {}, feet: {} };
+  const out = { ...b, hands: {}, feet: {}, elbowBend: {} };
   out.shift = mixPt(shiftA, b.shift);
   out.tilt = lerp(a.tilt, b.tilt);
   out.squash = lerp(a.squash, b.squash);
   out.hangTilt = lerp(a.hangTilt, b.hangTilt);
   for (const side of Side.both) {
+    out.elbowBend[side] = lerp(a.elbowBend[side], b.elbowBend[side]);
     out.hands[side] = mixPt(a.hands[side], b.hands[side]);
     out.feet[side] = { offset: mixPt(a.feet[side].offset, b.feet[side].offset), toeUp: lerp(a.feet[side].toeUp, b.feet[side].toeUp) };
   }

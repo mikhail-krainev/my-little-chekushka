@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { PHRASE_CLIPS } from '../src/phrase-clips.mjs';
-import { FALLBACK, REPLY_RULES, ReplyPicker, isWorthAnswering, normalize, replyTopic } from '../src/replies.mjs';
+import { FALLBACK, REPLY_RULES, isWorthAnswering, normalize, replyTopic } from '../src/replies.mjs';
 
 const require = createRequire(import.meta.url);
 const { readZip, zipToTarGz } = require('../voice/model.js');
@@ -16,7 +16,10 @@ const { readZip, zipToTarGz } = require('../voice/model.js');
 test('every reply phrase is a real clip', () => {
   const keys = new Set(PHRASE_CLIPS.map((c) => c.key));
   const all = [...REPLY_RULES, FALLBACK.question, FALLBACK.statement].flatMap((r) => r.phrases);
-  for (const key of all) assert.ok(keys.has(key), key);
+  assert.deepEqual(new Set(all), keys);
+  for (const { phrases } of [...REPLY_RULES, ...Object.values(FALLBACK)]) {
+    assert.equal(new Set(phrases).size, phrases.length);
+  }
 });
 
 test('normalising drops case, ё and punctuation', () => {
@@ -57,7 +60,7 @@ test('what the user says gets the answer that fits it best', () => {
 });
 
 test('the exact answers for the key questions', () => {
-  assert.deepEqual(replyTopic('ты где').phrases, ['ty_tut']);          // «Привет, ты тут? Я тут…»
+  assert.ok(replyTopic('ты где').phrases.includes('ty_tut'));          // «Привет, ты тут? Я тут…»
   assert.deepEqual(replyTopic('что подарить папе').phrases, ['klyuch']);   // «Что подарить бате? Огромный ключ…»
   assert.ok(replyTopic('ты долбоеб').phrases.includes('dolboeb'));      // «Я что, долбоёб, что ли? Нет…»
 });
@@ -189,15 +192,12 @@ test('noise, filler and unsure guesses get no answer', () => {
   assert.equal(isWorthAnswering('привет', undefined), true);
 });
 
-test('answers take turns and never repeat back to back', () => {
-  const picker = new ReplyPicker();
-  const reply = { topic: 't', phrases: ['a', 'b', 'c'] };
-  assert.deepEqual([1, 2, 3, 4].map(() => picker.next(reply)), ['a', 'b', 'c', 'a']);
-  const single = { topic: 's', phrases: ['a'] };
-  assert.equal(picker.next(single), 'a');                     // only one choice: it may repeat
-  assert.equal(picker.next(reply, (k) => k !== 'b'), 'c');    // unavailable clips are skipped
-  assert.equal(picker.next({ topic: 'x', phrases: ['c', 'a'] }), 'a');   // not «c» again right after «c»
-  assert.equal(picker.next({ topic: 'y', phrases: [] }), null);
+test('extra topics reach the matching clips', () => {
+  for (const [text, key] of Object.entries({
+    'ты на связи': 'na_svyazi', 'пойдём покурим': 'zhestko', 'побежали': 'bystree', 'сядь': 'dura',
+    'шрамы': 'sinyaki', 'баба дура': 'baba_suka', 'как ваш член': 'kak_chlen', 'пукнул': 'drugaya_dyrka',
+    'мужика': 'muzhika', 'пиво': 'kashiki', 'жесть': 'polnaya',
+  })) assert.ok(replyTopic(text).phrases.includes(key), text);
 });
 
 test('a zip is repacked as a tar.gz with the same files', { skip: !hasZipTools() }, async () => {

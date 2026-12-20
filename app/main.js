@@ -13,34 +13,7 @@ const { VoiceService, registerVoiceScheme } = require('./voice');
 const CURSOR_POLL_MS = 16;
 const TRAY_SIZE = 18;
 
-const ACTIONS = [
-  { label: 'Сесть на пол', kind: 'sit' },
-  { label: 'Спать', kind: 'sleep' },
-  { label: 'Разминка и растяжка', kind: 'stretch' },
-  { label: 'Выпить чекушку (0,2 л)', kind: 'vodka' },
-  { label: 'Выпить пиво (0,5 л)', kind: 'beer' },
-  { label: 'Плюнуть в экран', kind: 'spit' },
-  { label: 'Покурить сигарету', kind: 'smoke' },
-  { label: 'Покурить кальян', kind: 'hookah' },
-  { label: 'Съесть бургер', kind: 'burger' },
-  { label: 'Съесть пиццу', kind: 'pizza' },
-  { label: 'Сыграть в слот-автомат', kind: 'slots' },
-  { label: 'Побегать в спасательном круге', kind: 'float' },
-  { label: 'Сказать фразу', kind: 'say' },
-  { label: 'Подвинуть папку', kind: 'pushFolder', setting: 'moveFolders' },
-  { label: 'Выкинуть курсор', kind: 'throwCursor', setting: 'throwCursor' },
-  { label: 'Крутить собак онлайн', kind: 'search', setting: 'searchPrank' },
-];
-
-/** Switches in the right-click and tray menus. */
-const SWITCHES = [
-  { label: 'Заглядывать в открытые папки', setting: 'peekFolders' },
-  { label: 'Двигать папки на рабочем столе', setting: 'moveFolders' },
-  { label: 'Выкидывать курсор', setting: 'throwCursor' },
-  { label: 'Искать «крутить собак онлайн»', setting: 'searchPrank' },
-  { label: 'Драться с курсором', setting: 'fightCursor' },
-  { label: 'Звуки действий', setting: 'soundEffects' },
-];
+const { ACTIONS, menuItems } = require('./ui/menu');
 
 let win = null;
 let tray = null;
@@ -64,7 +37,7 @@ function screenshotsDir() {
 
 registerVoiceScheme();
 
-// Phrases are also started from the tray menu, where there is no click in the page to unlock audio.
+// Phrases can start automatically, where there is no click in the page to unlock audio.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 if (!screenshotsDir() && !app.requestSingleInstanceLock()) {
@@ -125,21 +98,28 @@ function createWindow(display) {
 }
 
 function startCursorFeed() {
+  let lastDown, lastX, lastY;
   cursorTimer = setInterval(() => {
     if (!win || !currentDisplay) return;
     const p = screen.getCursorScreenPoint(), b = currentDisplay.bounds;
+    const x = p.x - b.x, y = b.height - (p.y - b.y);
+    const moved = x !== lastX || y !== lastY;
     if (!buttonReadFailed) {
       try {
         const down = isLeftDown(screen);
         folderDrag?.update(p, down);
-        win.webContents.send('left-button', down);
+        if (down !== lastDown || moved) win.webContents.send('left-button', down);
+        lastDown = down;
       } catch (err) {
         buttonReadFailed = true;
         folderDrag?.update(p, false);
         console.error('global mouse button unavailable:', err.message);
       }
     }
-    win.webContents.send('cursor', { x: p.x - b.x, y: b.height - (p.y - b.y) });
+    if (!moved) return;
+    lastX = x;
+    lastY = y;
+    win.webContents.send('cursor', { x, y });
   }, CURSOR_POLL_MS);
 }
 
@@ -176,7 +156,7 @@ const sendTrigger = (kind) => win?.webContents.send('trigger', kind);
 function setSwitch(name, value) {
   settings.set(name, value);
   win?.webContents.send('settings', settings.all());
-  rebuildTrayMenu();
+  refreshMenu();
 }
 
 async function resetFolders() {
@@ -186,50 +166,32 @@ async function resetFolders() {
   } catch (err) {
     console.error('folder reset failed:', err.message);
   }
-  rebuildTrayMenu();
+  refreshMenu();
 }
 
-/** The same menu on right-clicking the mascot and in the tray: switches, folder reset, actions, exit. */
-function menuTemplate() {
-  const canMoveFolders = Boolean(desktopFolders);
-  return [
-    ...SWITCHES.filter((s) => s.setting !== 'moveFolders' || canMoveFolders).map((s) => ({
-      label: s.label, type: 'checkbox', checked: settings.get(s.setting), click: (item) => setSwitch(s.setting, item.checked),
-    })),
-    { label: 'Вернуть папки на место', enabled: canMoveFolders && desktopFolders.hasMoved, click: resetFolders },
-    { type: 'separator' },
-    {
-      label: 'Действия',
-      submenu: ACTIONS.filter((a) => a.kind !== 'pushFolder' || canMoveFolders).map((a) => ({
-        label: a.label, enabled: !a.setting || settings.get(a.setting), click: () => sendTrigger(a.kind),
-      })),
-    },
-    { type: 'separator' },
-    ...updateMenu(),
-    { label: 'Выход', click: () => quitDialog.open() },
-  ];
+const currentMenu = () => menuItems(settings, desktopFolders, updates);
+function refreshMenu() {
+  win?.webContents.send('menu:changed', currentMenu());
 }
 
-/** "Install version X" once an update is known, otherwise "Check for updates"; nothing in builds without updates. */
-function updateMenu() {
-  if (!updates) return [];
-  const version = updates.availableVersion;
-  return [{
-    label: version ? `Установить версию ${version}` : 'Проверить обновления',
-    enabled: !updates.isBusy,
-    click: () => (version ? updates.install() : updates.check({ manual: true })),
-  }];
-}
-
-function rebuildTrayMenu() {
-  tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+function selectItem(id) {
+  const { actions, options } = currentMenu();
+  const item = [...actions, ...options].find(entry => entry.id === id);
+  if (!item || item.disabled) return;
+  if (item.setting) setSwitch(item.setting, !item.checked);
+  else if (id === 'reset') resetFolders();
+  else if (id === 'install') updates.install();
+  else if (id === 'check') updates.check({ manual: true });
+  else sendTrigger(id);
 }
 
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')).resize({ width: TRAY_SIZE, height: TRAY_SIZE });
   tray = new Tray(icon);
   tray.setToolTip('ЧЕКУШКА-МЕЛЛ: МОЙ МИЛЫЙ ПИТОМЕЦ');
-  rebuildTrayMenu();
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Выйти', click: () => quitDialog.open(settings.get('subtitles')) },
+  ]));
 }
 
 // MARK: Desktop pranks
@@ -271,7 +233,7 @@ function moveFolder(name, point) {
   const p = fromLayer(point);
   const hadMoved = desktopFolders.hasMoved;
   desktopFolders.move(name, p.x, p.y)
-    .then(() => { if (desktopFolders.hasMoved !== hadMoved) rebuildTrayMenu(); })
+    .then(() => { if (desktopFolders.hasMoved !== hadMoved) refreshMenu(); })
     .catch((err) => console.error(`moving folder "${name}" failed:`, err.message));
 }
 
@@ -289,7 +251,8 @@ ipcMain.handle('screen:get', () => screenInfo(currentDisplay));
 ipcMain.on('mouse:ignore', (_e, ignore) => win?.setIgnoreMouseEvents(ignore));
 ipcMain.on('app:error', (_e, message) => console.error(message));
 ipcMain.handle('settings:get', () => settings.all());
-ipcMain.on('menu:show', () => win && Menu.buildFromTemplate(menuTemplate()).popup({ window: win }));
+ipcMain.handle('menu:get', (event) => fromMascot(event) ? currentMenu() : null);
+ipcMain.on('menu:select', (event, id) => { if (fromMascot(event)) selectItem(id); });
 ipcMain.handle('folders:list', () => listFolders());
 ipcMain.on('folders:move', (_e, name, point) => moveFolder(name, point));
 ipcMain.on('cursor:throw', (_e, request) => throwCursor(request));
@@ -300,6 +263,12 @@ ipcMain.on('cursor:wobble', (_e, request) => {
 });
 ipcMain.on('cursor:nudge', (_e, request) => nudgeCursor(request));
 const fromMascot = (event) => Boolean(win && event.sender === win.webContents);
+ipcMain.on('winter:toggle', (event) => {
+  if (fromMascot(event)) setSwitch('winter', !settings.get('winter'));
+});
+ipcMain.on('subtitles:toggle', (event) => {
+  if (fromMascot(event)) setSwitch('subtitles', !settings.get('subtitles'));
+});
 ipcMain.on('voice:toggle', (event) => { if (fromMascot(event)) voice?.toggle(); });
 ipcMain.on('voice:hold', (event, seconds) => { if (fromMascot(event)) voice?.hold(Number(seconds)); });
 
@@ -331,8 +300,7 @@ app.whenReady().then(async () => {
   startVoice();
   startDesktop();
   createTray();
-  updates = startUpdates({ onChange: rebuildTrayMenu });
-  rebuildTrayMenu();
+  updates = startUpdates({ onChange: refreshMenu });
   startCursorFeed();
   relayoutOnDisplayChange();
   watcher = new SystemWatcher((event) => win?.webContents.send('system-event', event));

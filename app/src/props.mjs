@@ -14,7 +14,7 @@ function makeShape(s) {
   const shape = {
     ...s,
     neckTop: s.rows - s.capRows,
-    tipDistance: (s.rows - s.gripRow) * CELL,
+    tipDistance: (s.rows - s.capRows - s.gripRow) * CELL,
     halfWidth(r) {
       if (r < 0 || r >= shape.rows) return -1;
       if (r >= shape.neckTop) return r === shape.rows - 1 ? shape.neckHalf : shape.neckHalf + 1;   // cap
@@ -29,15 +29,47 @@ function makeShape(s) {
   return shape;
 }
 
-// Drawn larger than life so they read on a small mascot. The vodka bottle is a little copy of the mascot itself:
-// silver cap, dark blue neck band, grey glass, off-white label.
+// Grip and collision profiles of the two 44 × 176 reference sprites.
 const SHAPES = {
-  vodka: makeShape({ rows: 43, gripRow: 12, capRows: 4, maxHalf: 10, neckHalf: 3, shoulderStart: 22, shoulderEnd: 31, label: [5, 19], textRow: 9, caption: 'ВОДКА', band: 3 }),
-  beer: makeShape({ rows: 58, gripRow: 19, capRows: 3, maxHalf: 8, neckHalf: 3, shoulderStart: 28, shoulderEnd: 41, label: [8, 26], textRow: 12, caption: 'ПИВО', band: 0 }),
+  vodka: makeShape({ rows: 62, gripRow: 11, capRows: 5, maxHalf: 7, neckHalf: 3, shoulderStart: 37, shoulderEnd: 44 }),
+  beer: makeShape({ rows: 58, gripRow: 11, capRows: 2, maxHalf: 7, neckHalf: 3, shoulderStart: 28, shoulderEnd: 36 }),
 };
 
+const bottles = {};
+export async function loadBottles(baseUrl) {
+  await Promise.all(Object.keys(SHAPES).map(async (kind) => {
+    const full = new Image();
+    full.src = `${baseUrl}/${kind}.png`;
+    await full.decode();
+    // Bleach just the exposed glass once. Preserve the printed label and neck band.
+    const empty = document.createElement('canvas');
+    empty.width = full.width;
+    empty.height = full.height;
+    const g = empty.getContext('2d');
+    g.drawImage(full, 0, 0);
+    for (const [y, h] of kind === 'beer' ? [[39, 54], [160, 16]] : [[51, 22], [161, 15]]) {
+      g.clearRect(0, y, full.width, h);
+      g.filter = 'grayscale(1)';
+      g.globalAlpha = 0.58;
+      g.drawImage(full, 0, y, full.width, h, 0, y, full.width, h);
+    }
+    bottles[kind] = { full, empty };
+  }));
+}
+
+/** Vertical reach below the grip of an uncapped, rotating bottle. */
+export function bottleDrop(kind, angle) {
+  const shape = SHAPES[kind];
+  const vertical = Math.cos(angle), horizontal = Math.abs(Math.sin(angle));
+  let drop = 0;
+  for (let row = 0; row < shape.neckTop; row++) {
+    drop = Math.max(drop, (shape.gripRow - row) * vertical + shape.halfWidth(row) * horizontal);
+  }
+  return drop * CELL;
+}
+
 /** Cigarette: rows from the burning end (row 0) to the filter tip. The grip is between the fingers. */
-const CIGARETTE = { rows: 23, gripRow: 4, filterRows: 7, half: 1 };
+const CIGARETTE = { rows: 32, gripRow: 10, filterRows: 12, half: 1 };
 /** Hookah mouthpiece: brass handle around the grip, a long tube up to the lips, the hose joins at the bottom. */
 const MOUTHPIECE = { rows: 25, gripRow: 5 };
 
@@ -55,41 +87,6 @@ export const MOUTHPIECE_HOSE_JOINT = { x: 0, y: -MOUTHPIECE.gripRow * CELL };
 const BURN_ROWS = 7;
 /** Burning end of a cigarette that has burnt down by `burnt` (0...1), in the prop's local frame. */
 export const cigaretteEmber = (burnt = 0) => ({ x: 0, y: (Math.round(burnt * BURN_ROWS) - CIGARETTE.gripRow + 0.5) * CELL });
-
-const LOOKS = {
-  vodka: {
-    edge: rgb(0.30, 0.31, 0.33), glass: rgb(0.66, 0.66, 0.67), liquid: rgb(0.76, 0.78, 0.80), foam: rgb(0.92, 0.93, 0.94),
-    cap: rgb(0.82, 0.80, 0.78), capEdge: rgb(0.42, 0.41, 0.41), band: rgb(0.25, 0.30, 0.40),
-    label: rgb(0.88, 0.86, 0.82), labelBand: rgb(0.66, 0.30, 0.30), text: rgb(0.24, 0.31, 0.52),
-  },
-  beer: {
-    edge: rgb(0.13, 0.07, 0.03), glass: rgb(0.40, 0.22, 0.08), liquid: rgb(0.66, 0.42, 0.12), foam: rgb(0.90, 0.84, 0.68),
-    cap: rgb(0.78, 0.64, 0.32), capEdge: rgb(0.38, 0.28, 0.12), band: null,
-    label: rgb(0.88, 0.79, 0.56), labelBand: rgb(0.54, 0.18, 0.15), text: rgb(0.32, 0.14, 0.08),
-  },
-};
-
-// Caption font (3 x 5 cells)
-const GLYPHS = {
-  'В': ['XX.', 'X.X', 'XX.', 'X.X', 'XX.'],
-  'О': ['.X.', 'X.X', 'X.X', 'X.X', '.X.'],
-  'Д': ['XXX', 'X.X', 'X.X', 'XXX', 'X.X'],
-  'К': ['X.X', 'XX.', 'X..', 'XX.', 'X.X'],
-  'А': ['.X.', 'X.X', 'XXX', 'X.X', 'X.X'],
-  'П': ['XXX', 'X.X', 'X.X', 'X.X', 'X.X'],
-  'И': ['X.X', 'X.X', 'XXX', 'X.X', 'X.X'],
-};
-
-function isCaptionPixel(caption, column, row) {
-  if (row < 0 || row >= 5) return false;
-  const letters = [...caption];
-  const width = letters.length * 4 - 1;
-  const x = column + Math.trunc(width / 2);
-  if (x < 0 || x >= width || x % 4 === 3) return false;
-  const glyph = GLYPHS[letters[Math.trunc(x / 4)]];
-  if (!glyph) return false;
-  return glyph[4 - row][x % 4] === 'X';                 // row 0 is the bottom of the caption
-}
 
 /** Paints rows of cells in prop-local space: `colorAt(i, r)` for column i (0 = axis) and row r. */
 function paintRows(ctx, rows, gripRow, minCol, maxCol, colorAt) {
@@ -113,79 +110,95 @@ export function draw(ctx, prop) {
 }
 
 function drawBottle(ctx, { kind, angle, fill, capOn }) {
-  const s = SHAPES[kind], c = LOOKS[kind];
-  const visibleRows = capOn ? s.rows : s.neckTop;
-  const liquidLevel = (fill * s.neckTop * 0.70 - s.gripRow) * CELL;
-  const sinA = Math.sin(angle), cosA = Math.cos(angle);
-  const salt = kind === 'beer' ? 2 : 1;
-
-  const isInside = (i, r) => r >= 0 && r < visibleRows && Math.abs(i) <= s.halfWidth(r);
-  paintRows(ctx, visibleRows, s.gripRow, -s.maxHalf, s.maxHalf, (i, r) => {
-    if (!isInside(i, r)) return null;
-    const hw = s.halfWidth(r), a = Math.abs(i);
-    const u = i / (hw + 0.5);
-    const n = grain(i, r, salt) * GRAIN;
-    const isCap = r >= s.neckTop;
-    const isEdge = a === hw || r === 0 || r === visibleRows - 1 || !isInside(i, r + 1) || !isInside(i, r - 1);
-    if (isEdge) return tone(isCap ? c.capEdge : c.edge, 0.85 + 0.35 * Math.max(0, -u), n);
-    if (isCap) return tone(c.cap, cylinder(u) * (r % 2 ? 1 : 0.86), n);                     // ribbed screw cap
-    if (c.band && r >= s.neckTop - 1 - s.band && r < s.neckTop - 1) return tone(c.band, cylinder(u), n);
-    const matte = 0.9 + 0.5 * (cylinder(u) - 0.78);
-    if (r >= s.label[0] && r <= s.label[1]) {
-      if (r > s.label[1] - 3) return tone(c.labelBand, matte, n);
-      if (isCaptionPixel(s.caption, i, r - s.textRow)) return tone(c.text, matte, n);
-      return tone(c.label, matte * (r === s.label[0] || r === s.label[1] - 3 ? 0.85 : 1), n);
-    }
-    const bottom = r < 3 ? 0.8 : 1;
-    const localX = i * CELL, localY = (r + 0.5 - s.gripRow) * CELL;
-    const height = localX * sinA + localY * cosA;       // height above the grip once the bottle is rotated back upright
-    let base = c.glass;
-    if (fill > 0.01 && height < liquidLevel) base = height > liquidLevel - CELL ? c.foam : c.liquid;
-    const streak = u > -0.6 && u < -0.36 && r > 2 ? 0.35 : 0;                                 // vertical glint on the glass
-    return tone(streak ? blend(base, WHITE, streak) : base, cylinder(u) * bottom, n);
-  });
+  const { full, empty } = bottles[kind];
+  const s = SHAPES[kind], height = s.rows * CELL, width = height / 4;
+  const bottom = -s.gripRow * CELL;
+  const top = capOn ? height + bottom : s.tipDistance;
+  const cut = capOn ? 0 : Math.round(full.height * s.capRows / s.rows);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.scale(1, -1);
+  const paint = (image) => ctx.drawImage(image, 0, cut, full.width, full.height - cut, -width / 2, -top, width, top - bottom);
+  if (fill <= 0 || fill >= 1) paint(fill > 0 ? full : empty);
+  else {
+    paint(empty);
+    const c = Math.cos(angle), span = Math.abs(Math.sin(angle)) * width / 2;
+    const low = Math.min(bottom * c, top * c) - span;
+    const range = (top - bottom) * Math.abs(c) + 2 * span;
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.rect(-height, -low - range * fill, 2 * height, 2 * height);
+    ctx.clip();
+    ctx.rotate(-angle);
+    paint(full);
+  }
+  ctx.restore();
 }
 
 /** Small bottle cap used for the "pop" effect. */
 export function drawCap(ctx, kind) {
-  const c = LOOKS[kind];
-  FX.paint(ctx, { x: -2.5 * CELL, y: -CELL, w: 5 * CELL, h: 2 * CELL }, { origin: { x: -2.5 * CELL, y: -CELL } }, (_p, ix, iy) => {
-    const u = (ix - 2) / 2.5;
-    return iy === 0 ? tone(c.capEdge, 1, grain(ix, iy, 9) * GRAIN) : tone(c.cap, cylinder(u), grain(ix, iy, 9) * GRAIN);
-  });
+  const { full } = bottles[kind], s = SHAPES[kind];
+  const w = s.rows * CELL / 4, h = s.capRows * CELL;
+  ctx.save();
+  ctx.scale(1, -1);
+  ctx.drawImage(full, 0, 0, full.width, Math.round(full.height * s.capRows / s.rows), -w / 2, -h / 2, w, h);
+  ctx.restore();
 }
 
 // MARK: Cigarette and lighter
 
 const CIG = {
-  paper: rgb(0.90, 0.88, 0.85), filter: rgb(0.78, 0.56, 0.34), filterDot: rgb(0.60, 0.40, 0.22), ring: rgb(0.80, 0.70, 0.40),
-  ash: rgb(0.55, 0.53, 0.52), ember: rgb(0.95, 0.38, 0.12), emberHot: rgb(1, 0.78, 0.40), edge: rgb(0.48, 0.45, 0.43),
+  paper: rgb(0.26, 0.16, 0.12), filter: rgb(1, 0.95, 0.86), filterDot: rgb(0.52, 0.31, 0.12), ring: rgb(1, 0.76, 0.38),
+  ash: rgb(0.55, 0.53, 0.52), ember: rgb(0.95, 0.38, 0.12), emberHot: rgb(1, 0.78, 0.40), edge: rgb(0.08, 0.04, 0.03),
 };
+
+let paper;
+function cigarettePaper() {
+  const g = CIGARETTE, filterStart = g.rows - g.filterRows;
+  const canvas = document.createElement('canvas');
+  canvas.width = 2 * g.half + 1;
+  canvas.height = g.rows;
+  const ctx = canvas.getContext('2d');
+  for (let i = -g.half; i <= g.half; i++) {
+    const light = cylinder(i / (g.half + 0.5));
+    for (let r = 0; r < g.rows; r++) {
+      const n = grain(i, r, 5) * GRAIN;
+      let color;
+      if (r === filterStart || r === filterStart + 2) color = tone(CIG.ring, i === 0 ? 1.4 : light, n);
+      else if (r === filterStart + 1 || (i === 0 && r > filterStart && r < filterStart + 6)) color = tone(CIG.filterDot, light, n);
+      else if (r > filterStart) color = tone(CIG.filter, light, n);
+      else color = tone(Math.abs(i) === g.half ? blend(CIG.paper, CIG.edge, 0.35) : CIG.paper, light, n);
+      ctx.fillStyle = color.css;
+      ctx.fillRect(i + g.half, r, 1, 1);
+    }
+  }
+  return canvas;
+}
 
 /** `burnt` 0...1 how far it has burnt down, `glow` 0...1 ember brightness (0 = not lit). */
 function drawCigarette(ctx, { burnt = 0, glow = 0, time = 0 }) {
-  const g = CIGARETTE, start = Math.round(burnt * BURN_ROWS), filterStart = g.rows - g.filterRows;
-  paintRows(ctx, g.rows, g.gripRow, -g.half, g.half, (i, r) => {
-    if (r < start || r >= g.rows) return null;
-    const u = i / (g.half + 0.5), n = grain(i, r, 5) * GRAIN;
-    const light = cylinder(u);
-    if (r === start && glow > 0) {                                         // ember with a flickering hot core
+  const g = CIGARETTE, start = Math.round(burnt * BURN_ROWS);
+  paper ??= cigarettePaper();
+  const y0 = (start - g.gripRow) * CELL;
+  ctx.drawImage(paper, 0, start, paper.width, g.rows - start,
+    -paper.width * CELL / 2, y0, paper.width * CELL, (g.rows - start) * CELL);
+  if (glow > 0) {
+    for (let i = -g.half; i <= g.half; i++) {
       const flick = 0.85 + 0.15 * Math.sin(time * 23 + i * 2);
-      return tone(blend(CIG.ember, CIG.emberHot, glow * flick * (i === 0 ? 1 : 0.5)), 0.7 + 0.5 * glow, n);
+      const n = grain(i, start, 5) * GRAIN;
+      ctx.fillStyle = tone(blend(CIG.ember, CIG.emberHot, glow * flick * (i === 0 ? 1 : 0.5)), 0.7 + 0.5 * glow, n).css;
+      ctx.fillRect((i - 0.5) * CELL, y0, CELL, CELL);
+      ctx.fillStyle = tone(CIG.ash, cylinder(i / (g.half + 0.5)), n * 2).css;
+      ctx.fillRect((i - 0.5) * CELL, y0 + CELL, CELL, CELL);
     }
-    if (r === start + 1 && glow > 0) return tone(CIG.ash, light, n * 2);
-    if (Math.abs(i) === g.half && r >= filterStart) return tone(CIG.filter, 0.8 * light, n);
-    if (r === filterStart) return tone(CIG.ring, light, n);
-    if (r > filterStart) return tone(hash(i, r, 6) > 0.72 ? CIG.filterDot : CIG.filter, light, n);
-    return tone(Math.abs(i) === g.half ? blend(CIG.paper, CIG.edge, 0.35) : CIG.paper, light, n);
-  });
+  }
   if (glow > 0.35) {                                                      // soft glow around the ember
     const y = (start - g.gripRow + 0.5) * CELL;
     FX.ellipse(ctx, { x: 0, y }, 2.6 * CELL, 1.6 * CELL, { color: rgb(1, 0.5, 0.15, 0.22 * glow) });
   }
 }
 
-const LIGHTER = { body: rgb(0.62, 0.22, 0.20), metal: rgb(0.74, 0.73, 0.72), wheel: rgb(0.40, 0.40, 0.40) };
+const LIGHTER = { body: rgb(0.83, 0.16, 0.08), metal: rgb(0.74, 0.73, 0.72), wheel: rgb(0.40, 0.40, 0.40) };
 
 /** Lighter in the fist; `flame` 0...1 shows the flame, `time` makes it flicker. */
 function drawLighter(ctx, { flame = 0, time = 0 }) {

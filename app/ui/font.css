@@ -1,0 +1,7 @@
+/* Pixelify Sans SemiBold, with Cyrillic О and П mapped to the matching O and Pi glyphs. */
+@font-face {
+  font-family: Chekushka;
+  src: url('./chekushka.woff') format('woff');
+  font-weight: 600;
+  font-display: swap;
+}

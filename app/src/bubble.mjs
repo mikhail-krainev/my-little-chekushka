@@ -1,9 +1,10 @@
+import { snowCap, winterEnabled } from './winter-art.mjs';
 // Cartoon speech bubble with a tail. Click on the mascot shows a phrase, system events show a short caption.
 // Drawn in y-DOWN screen coordinates (plain canvas space); the mascot frame comes in y-up and is converted.
 import { Config } from './geometry.mjs';
 
-const FONT = 'bold 13px ui-monospace, Menlo, Consolas, "Courier New", monospace';
-const LINE_HEIGHT = 17;
+const FONT = '600 17px Chekushka, system-ui';
+const LINE_HEIGHT = 20;
 const TAIL_HEIGHT = 9;
 const PADDING = { x: 14, y: 8 };
 const TEXT_COLOR = 'rgb(33,26,26)';
@@ -65,7 +66,7 @@ export class Bubble {
     const top = screen.height - (f.y + f.h);                     // mascot rect in y-down space
     const { width: w, height: h } = this.size;
     const work = { left: screen.work.minX, right: screen.work.maxX, top: screen.height - screen.work.maxY, bottom: screen.height - screen.work.minY };
-    let x = f.x + f.w / 2 - w / 2, y = top - h - 2;
+    let x = f.x + f.w / 2 - w / 2, y = top - h - (winterEnabled ? 38 : 2);
     const above = y >= work.top;
     if (!above) y = top + f.h + 2;
     x = Math.max(work.left, Math.min(work.right - w, x));
@@ -73,29 +74,32 @@ export class Bubble {
     const tailX = f.x + f.w / 2 - x;
 
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(Math.round(x), Math.round(y));
     this.#paint(ctx, w, h, tailX, above);
     ctx.restore();
     return { x, y, w, h };
   }
 
   #paint(ctx, w, h, tailX, tailAtBottom) {
-    const bodyTop = tailAtBottom ? 1.5 : TAIL_HEIGHT + 1.5;
-    const body = { x: 1.5, y: bodyTop, w: w - 3, h: h - TAIL_HEIGHT - 3 };
-    const tx = Math.min(Math.max(tailX, body.x + 18), body.x + body.w - 18);
-    const baseY = tailAtBottom ? body.y + body.h : body.y;
-    const tipY = tailAtBottom ? baseY + TAIL_HEIGHT - 1 : baseY - TAIL_HEIGHT + 1;
+    const top = tailAtBottom ? 0 : TAIL_HEIGHT;
+    const bottom = top + h - TAIL_HEIGHT;
+    const tx = Math.round(Math.min(Math.max(tailX, 18), w - 18));
+    const paper = '#fff8ec';
 
-    ctx.beginPath();
-    ctx.roundRect(body.x, body.y, body.w, body.h, 12);
-    ctx.moveTo(tx - 6, baseY); ctx.lineTo(tx, tipY); ctx.lineTo(tx + 6, baseY); ctx.closePath();
-    ctx.fillStyle = '#fff'; ctx.fill();
-    ctx.strokeStyle = OUTLINE_COLOR; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
-    // hide the outline where the tail joins the body
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(tx - 5, baseY); ctx.lineTo(tx + 5, baseY); ctx.stroke();
-
-    ctx.font = FONT; ctx.fillStyle = TEXT_COLOR; ctx.textBaseline = 'top';
-    this.lines.forEach((line, i) => ctx.fillText(line, body.x + PADDING.x, body.y + PADDING.y + i * LINE_HEIGHT));
+    // Nested stepped silhouettes keep the tail and border continuous on either side.
+    for (const inset of [0, 2]) {
+      ctx.fillStyle = inset ? paper : OUTLINE_COLOR;
+      ctx.fillRect(inset, top + 6, w - inset * 2, bottom - top - 12);
+      ctx.fillRect(3 + inset, top + 3 + inset, w - 6 - inset * 2, bottom - top - 6 - inset * 2);
+      ctx.fillRect(6 + inset, top + inset, w - 12 - inset * 2, bottom - top - inset * 2);
+      for (let i = 0; i < 3; i++) {
+        const half = 8 - i * 2 - inset;
+        const edge = tailAtBottom ? bottom - inset : top + inset;
+        ctx.fillRect(tx - half, edge + (tailAtBottom ? 3 * i : -3 * (i + 1)), half * 2, 3);
+      }
+    }
+    snowCap(ctx, 7, top, Math.min(42, w - 14));
+    ctx.font = FONT; ctx.fillStyle = TEXT_COLOR; ctx.textBaseline = 'middle';
+    this.lines.forEach((line, i) => ctx.fillText(line, PADDING.x + 2, top + PADDING.y + 2 + (i + .5) * LINE_HEIGHT));
   }
 }

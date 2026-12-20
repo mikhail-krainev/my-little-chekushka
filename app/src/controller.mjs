@@ -2,8 +2,10 @@
 // drag & throw physics, reactions to system events, hanging from the cursor, and the desktop pranks: peeking into an
 // opened folder window, pushing folder icons, flinging the cursor away, typing into a search bar.
 // Coordinates: y up, origin bottom-left of the screen layer. `pos` is the origin of the mascot box (sprite + margin).
+import { chaseFrame, chaseScene, FOG_REACTIONS, END as CHASE_END } from './chase.mjs';
+import { DELIVERY, deliveryFrame, order } from './delivery.mjs';
 import * as Animator from './animator.mjs';
-import { Config, Side, clamp, rand } from './geometry.mjs';
+import { Config, MascotRig, Side, clamp, rand } from './geometry.mjs';
 import { blendPoses, newFace } from './pose.mjs';
 import { bodyPoint, emberPoint, handPoint, mouthPoint } from './renderer.mjs';
 import * as Stunts from './stunts.mjs';
@@ -53,10 +55,20 @@ const FIGHT_PUSH_TIME = 0.12;
 const PRANK_CHANCE = { moveFolders: 0.05, searchPrank: 0.03, throwCursor: 0.03 };
 
 export class MascotController {
+  #fogReaction = 0;
+
+  #chaseVoice(keys, fog) {
+    // Advance only when the stare cue fires, so interrupted chases don't skip a turn.
+    if (keys === FOG_REACTIONS) {
+      this.env.chaseVoice?.([keys[this.#fogReaction]], fog);
+      this.#fogReaction = (this.#fogReaction + 1) % keys.length;
+    } else this.env.chaseVoice?.(keys, fog);
+  }
+
   /**
    * @param env.getScreen () => { work: {minX, minY, maxX, maxY} }  the usable screen area
    * @param env.getCursor () => {x, y}                               global cursor, y up
-   * @param env.overlay   { throwBottle(kind, origin, velocity), toss(kind, origin, velocity), spit(origin, target),
+   * @param env.overlay   { throwBottle(kind, origin, velocity, angle), toss(kind, origin, velocity), spit(origin, target),
    *                      smoke(origin, opts), burn(at) }
    * @param env.clock     () => seconds
    * @param env.allows    (switchName) => boolean    peekFolders | moveFolders | throwCursor | searchPrank
@@ -118,10 +130,23 @@ export class MascotController {
     }
     return { x: this.pos.x + Config.spritePad, y: this.pos.y + Config.spritePad, w: SIZE.width - 2 * Config.spritePad, h: SIZE.height - 2 * Config.spritePad };
   }
-  get isHanging() { return this.state.type === 'hanging' || this.state.type === 'windup'; }
+  get isHanging() {
+    return this.state.type === 'hanging' || this.state.type === 'windup' || this.fog?.grabbing === true;
+  }
   get isChasingFolder() { return this.state.type === 'chaseFolder'; }
   get isSleeping() { return this.state.type === 'perform' && this.state.perf.kind === 'sleep'; }
+  /** Keep spontaneous lines clear of scenes with their own cues, including the approach. */
+  get chatterTrigger() {
+    if (this.pendingPerformance || this.pendingScene) return null;
+    if (this.state.type === 'walk') return this.state.run ? 'run' : 'chatter';
+    if ((this.state.type === 'crouch' || this.state.type === 'leap') && !this.state.jump.chaseCursor) return 'jump';
+    return this.state.type === 'idle' ? 'chatter' : null;
+  }
+  get fog() { return this.state.scene?.fog ?? null; }
+  get isCallingBaba() { return this.state.perf?.delivery && this.now < this.state.start; }
   get hasScriptedSpeech() {
+    if (this.isCallingBaba) return true;
+    if (this.state.scene?.kind === 'fog') return true;
     return this.state.type === 'perform' && (this.state.perf.kind === 'slots' || this.state.perf.kind === 'float');
   }
   get canBeInterrupted() { return !['dragged', 'hanging', 'windup', 'air'].includes(this.state.type); }
@@ -138,7 +163,13 @@ export class MascotController {
    *  held, hanging or flying it waits and starts once he lands. Its phrase is marked as requested (see onEvent). */
   trigger(kind) {
     if (kind === 'pushFolder' || kind === 'search' || kind === 'throwCursor') { this.#startPrank(kind); return; }
-    const perf = { ...Animator.makePerformance(kind, { side: this.dir }), requested: true };
+    if (kind === 'fog') {
+      if (this.canBeInterrupted) this.#schedule({ kind });
+      else this.pendingPerformance = { kind };
+      return;
+    }
+    const perf = kind === 'tea' ? order() : Animator.makePerformance(kind, { side: this.dir });
+    perf.requested = true;
     if (this.canBeInterrupted) this.#schedule(perf); else this.pendingPerformance = perf;
   }
 
@@ -248,6 +279,18 @@ export class MascotController {
       }
       case 'perform': {
         const el = t - st.start;
+        if (st.perf.delivery && el < DELIVERY.gone) {
+          if (!st.called && el >= DELIVERY.hurry - DELIVERY.arrive) {
+            st.called = true;
+            this.env.deliveryVoice?.('bystree');
+          }
+          if (el >= DELIVERY.enter - DELIVERY.arrive && !st.entered) {
+            st.entered = true;
+            this.#sound('swish', .55);
+          }
+          pose = deliveryFrame(st.perf, el, base, this.pos, this.env.getScreen());
+          if (el < 0) break;
+        }
         if (st.motion) {
           if (stepFloat(st.motion, this.pos, b, dt, el)) this.#sound('boing');
           this.facingRight = st.motion.x > 0;
@@ -256,7 +299,7 @@ export class MascotController {
             this.#stepSounds(0.75);
           }
         }
-        pose = Animator.performance(st.perf, el, base, st.motion);
+        pose ??= Animator.performance(st.perf, el, base, st.motion);
         this.#fireCues(st.perf, el, base);
         this.#fireSounds(st.perf, el);
         if (el >= st.perf.duration) this.state = { type: 'idle', until: t + rand(0.6, 1.5) };
@@ -377,6 +420,7 @@ export class MascotController {
     if (scene) { this.pendingScene = null; this.pendingPerformance = null; this.#beginScene(scene); return; }
     const p = this.pendingPerformance;
     this.pendingPerformance = null;
+    if (p?.kind === 'fog') { this.#schedule(p); return; }
     if (p?.kind === 'slots' && p.runup === undefined && this.#isOnFloor) { this.#schedule(p); return; }
     if (p && this.#isOnFloor) this.#begin(p); else this.state = { type: 'idle', until: this.now + afterIdle };
   }
@@ -397,6 +441,8 @@ export class MascotController {
     else if (roll < 30) this.state = { type: 'walk', to: this.#randomPoint(b), until: t + 12, run: true };
     else if (roll < 32) act('slots');
     else if (roll < 34) act('float');
+    else if (roll < 36) this.trigger('fog');
+    else if (roll < 38) this.#schedule(order());
     else if (roll < 42) act('sit');
     else if (roll < 49) act('sleep');
     else if (roll < 56) act('stretch');
@@ -414,6 +460,15 @@ export class MascotController {
 
   /** Floor actions start on the floor: hop down first when the mascot is up on the screen. */
   #schedule(perf) {
+    if (perf.kind === 'fog') {
+      if (this.state.scene?.kind === 'search') this.env.overlay.search?.zap();
+      const w = this.env.getScreen().work;
+      const x = clamp(this.pos.x, w.minX + .28 * (w.maxX - w.minX) - SIZE.width / 2,
+        w.minX + .72 * (w.maxX - w.minX) - SIZE.width / 2);
+      const to = { x, y: this.#bounds.minY };
+      this.#startScene(chaseScene(to, w), to);
+      return;
+    }
     if (perf.kind === 'slots') {
       const { x, side, runup, flight } = slotPlacement(this.pos, this.env.getScreen().work, perf.side);
       if (Math.abs(x - this.pos.x) >= 3 || !this.#isOnFloor) {
@@ -437,9 +492,15 @@ export class MascotController {
     this.soundIndex = 0;
     if (p.kind === 'spit') this.#aimSpit(p);
     if (p.kind === 'hookah') this.#roomBeside(p, 110);
-    if (p.kind === 'pizza') this.#roomBeside(p, 140);
+    if (p.delivery) this.#roomBeside(p, 206 + Config.spritePad);
+    else if (p.kind === 'pizza') this.#roomBeside(p, 140);
     if (SIDED.has(p.kind)) this.facingRight = p.side > 0;
     this.state = { type: 'perform', perf: p, start: this.now };
+    if (p.delivery) {
+      this.state.start += DELIVERY.arrive;
+      this.state.called = false;
+      this.env.deliveryVoice?.('baba_chai');
+    }
     if (p.kind === 'float') this.state.motion = { x: p.side, y: 1 };
     if (SPOKEN_AT_START.has(p.kind)) this.#announce(p, p.kind);
   }
@@ -527,14 +588,15 @@ export class MascotController {
   #throwBottle(perf, pose) {
     const hand = handPoint(pose, Side.fromSign(perf.side));
     const velocity = { x: perf.side * rand(480, 640), y: rand(330, 480) };
-    this.env.overlay.throwBottle(perf.kind, this.#spriteToScreen(hand), velocity);
+    const angle = pose.tilt + perf.side * Animator.RELEASE_ANGLE;
+    this.env.overlay.throwBottle(perf.kind, this.#spriteToScreen(hand), velocity, angle);
   }
 
   // MARK: Cursor grabbing
 
   /** Offset from the box origin to the raised right hand, which is pinned to the cursor. */
   #handOffset() {
-    return { x: Config.spritePad + 104 * Config.spriteScale, y: Config.spritePad + 127 * Config.spriteScale };
+    return { x: Config.spritePad + MascotRig.hangHand.x * Config.spriteScale, y: Config.spritePad + MascotRig.hangHand.y * Config.spriteScale };
   }
 
   #cursorIsNear() {
@@ -641,6 +703,13 @@ export class MascotController {
   #tickScene(st, t, dt, base) {
     const sc = st.scene, el = t - st.start;
     switch (sc.kind) {
+      case 'fog': {
+        const frame = chaseFrame(sc, el, this.env.getScreen(), this.env.getCursor(), base,
+          (name, gain) => this.#sound(name, gain), (keys, fog) => this.#chaseVoice(keys, fog));
+        this.pos = frame.pos;
+        if (el >= CHASE_END) this.#endScene(4);
+        return frame.pose;
+      }
       case 'peek':
         if (!sc.spoke && el >= Stunts.PEEK_STARTLE) { sc.spoke = true; this.#sound('boing'); this.#say('folderPeek'); }
         if (el >= Stunts.PEEK_DURATION) this.#endScene();

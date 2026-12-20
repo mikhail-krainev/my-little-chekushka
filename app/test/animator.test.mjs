@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SPIT_DURATION, STRETCH_DURATION, drinkTimeline, makePerformance, performance, releaseTime } from '../src/animator.mjs';
+import { SPIT_DURATION, STRETCH_DURATION, drinkTimeline, hanging, makePerformance, performance, releaseTime, walk } from '../src/animator.mjs';
 import { MascotRig } from '../src/geometry.mjs';
+import { forearmRails, handPoint } from '../src/renderer.mjs';
+import { SMOKE } from '../src/smoking.mjs';
+import { tipDistance } from '../src/props.mjs';
 import { newFace } from '../src/pose.mjs';
 
 const at = (perf, t) => performance(perf, t, newFace());
@@ -86,4 +89,91 @@ test('every scene produces finite numbers for its whole length', () => {
 test('a drinker is sick about half of the time', () => {
   const sick = Array.from({ length: 4000 }, () => makePerformance('vodka').vomits).filter(Boolean).length;
   assert.ok(Math.abs(sick / 4000 - 0.5) < 0.05);
+});
+
+test('running alternates feet, leaves the ground and loops without snapping', () => {
+  for (const dir of [-1, 1]) {
+    const run = (phase) => walk(phase, dir, true, newFace());
+    assert.ok(run(0).feet.left.offset.x * dir > 0);
+    assert.ok(run(Math.PI).feet.right.offset.x * dir > 0);
+    assert.ok(run(0.81 * Math.PI).shift.y > 6);
+    for (const phase of [0.5, 0.62, 1, 1.5, 2]) {
+      const before = run(phase * Math.PI - 1e-6), after = run(phase * Math.PI + 1e-6);
+      for (const side of ['left', 'right']) {
+        assert.ok(dist(before.feet[side].offset, after.feet[side].offset) < 0.001);
+        assert.ok(dist(before.hands[side], after.hands[side]) < 0.001);
+      }
+    }
+  }
+});
+
+test('the body and hands stay continuous through windup and release', () => {
+  for (const side of [-1, 1]) for (const vomits of [false, true]) {
+    const perf = makePerformance('beer', { side, vomits });
+    const tl = drinkTimeline('beer', vomits);
+    for (const t of [tl.vomitEnd, tl.windupEnd, tl.release]) {
+      const a = at(perf, t - 1e-6), b = at(perf, t);
+      assert.ok(dist(a.shift, b.shift) < 0.001);
+      assert.ok(Math.abs(a.tilt - b.tilt) < 0.001);
+      for (const hand of ['left', 'right']) assert.ok(dist(a.hands[hand], b.hands[hand]) < 0.001);
+    }
+  }
+});
+
+test('the leg socket stays inside the body and the boot tracks the planted sole', () => {
+  for (const side of ['left', 'right']) {
+    const hip = MascotRig.hip[side];
+    const rest = MascotRig.solveLeg(side, { offset: { x: 0, y: 0 }, toeUp: 0 });
+    assert.ok(rest.socket.y > hip.y);
+    for (const dir of [-1, 1]) {
+      for (let i = 0; i < 80; i++) {
+        const foot = walk(i * Math.PI / 40, dir, true).feet[side];
+        const { socket, ankle, roll } = MascotRig.solveLeg(side, foot);
+        assert.deepEqual(socket, rest.socket);
+        const sole = { x: ankle.x + rest.ankle.y * Math.sin(roll), y: ankle.y - rest.ankle.y * Math.cos(roll) };
+        assert.ok(Math.abs(sole.x - hip.x - 0.6 * foot.offset.x - hip.y * Math.sin(roll)) < 1e-6);
+        assert.ok(Math.abs(sole.y - foot.offset.y - hip.y * (1 - Math.cos(roll))) < 1e-6);
+      }
+    }
+  }
+});
+
+test('the raised hand stays on the cursor as the body swings', () => {
+  for (const angle of [-0.8, 0, 0.8]) {
+    const hand = handPoint(hanging(1, angle), 'right');
+    assert.ok(dist(hand, MascotRig.hangHand) < 1e-6);
+  }
+});
+
+test('forearm tapers continuously from the sleeve to the wrist without an elbow bulge', () => {
+  const cuff = { x: -12, width: 27 }, wrist = { x: -9.5, width: 16.5, y: 18, rowHeight: 1.12 };
+  for (const bend of [-1, -0.5, 0, 0.5, 1]) {
+    const rail = forearmRails(bend, cuff, wrist);
+    const left = rail(0), right = rail(1);
+    let width = right.start - left.start;
+    assert.equal(width, cuff.width);
+    for (let i = 1; i <= 50; i++) {
+      const t = i / 50, u = 1 - t;
+      const dx = u * u * cuff.width + 2 * t * u * (right.cx - left.cx) + t * t * (right.endX - left.endX);
+      const dy = 2 * t * u * (right.cy - left.cy) + t * t * (right.endY - left.endY);
+      assert.ok(Math.hypot(dx, dy) < width);
+      width = Math.hypot(dx, dy);
+    }
+    assert.ok(Math.abs(width - wrist.width) < 1e-6);
+  }
+});
+
+test('uncapped bottles and cigarette filters stay at the lips on either side', () => {
+  for (const side of [-1, 1]) for (const kind of ['beer', 'vodka', 'smoke']) {
+    const perf = makePerformance(kind, { side, vomits: false });
+    const times = kind === 'smoke' ? [0, 1, 2].map((i) => SMOKE.firstPuff + i * SMOKE.cycle + 0.4)
+      : [drinkTimeline(kind, false).raise, drinkTimeline(kind, false).chugEnd - 0.01];
+    for (const t of times) {
+      const p = at(perf, t), { kind: item, side: work, angle } = p.prop;
+      const hand = MascotRig.grip(work, p.hands[work], p.elbowBend[work]);
+      const len = tipDistance(item) * p.prop.scale;
+      const tip = { x: hand.x - len * Math.sin(angle), y: hand.y + len * Math.cos(angle) };
+      assert.ok(dist(tip, MascotRig.mouth) < 0.01, kind + ' at ' + t);
+    }
+  }
 });

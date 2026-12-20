@@ -17,8 +17,10 @@ test('one or two wins lead into two losses, then the kick launches the cabinet a
       'slotsWin', ...(wins === 2 ? ['slotsWinAgain'] : []), 'slotsLoss', 'slotsBroke', 'slotsSmash',
     ]);
     for (const [i, beat] of beats.entries()) {
-      const duration = PHRASE_CLIPS.find(({ key }) => key === TRIGGER_PHRASES[beat.trigger][0]).duration;
-      assert.ok((beats[i + 1]?.at ?? perf.duration) - beat.at >= duration);
+      for (const key of TRIGGER_PHRASES[beat.trigger]) {
+        const { duration } = PHRASE_CLIPS.find((clip) => clip.key === key);
+        assert.ok((beats[i + 1]?.at ?? perf.duration) - beat.at >= duration, key);
+      }
     }
     assert.deepEqual(perf.slots.rounds.map(({ symbols }) => new Set(symbols).size === 1),
       [...Array(wins).fill(true), false, false]);
@@ -107,4 +109,31 @@ test('the float bounces on both axes, plays its cue once and returns to the floo
   assert.deepEqual(spoken, ['floatOn']);
   assert.equal(mascot.state.type, 'idle');
   assert.equal(mascot.pos.y, work.minY - Config.spritePad);
+});
+
+test('the ring clears raised arms, stays on the floor during takeoff, then rebounds after the kick', () => {
+  for (const side of [-1, 1]) {
+    const perf = makePerformance('float', { side });
+    const pose = (t) => performance(perf, t, newFace());
+    const ring = (t) => pose(t).effects.float;
+    assert.ok(ring(1.9).coversArms && !ring(FLOAT.on).coversArms);
+    assert.ok(Object.values(pose(1.9).hands).every((hand) => hand.y > ring(1.9).y));
+    assert.ok(ring(FLOAT.jump).detached);
+    assert.ok(pose(FLOAT.kick).shift.y > ring(FLOAT.kick).y * 2);
+    assert.equal(ring(FLOAT.kick).y, ring(FLOAT.jump).y);
+    assert.ok(ring(FLOAT.kick + 0.4).x * side > 100);
+    assert.ok(ring(FLOAT.kick + 0.72).y > ring(FLOAT.kick + 0.58).y);
+    assert.equal(ring(FLOAT.kick + 1).opacity, 1);
+    assert.equal(ring(FLOAT.end).opacity, 0);
+  }
+});
+
+test('cabinet rotates faster as it topples and lands on its side', () => {
+  const perf = makePerformance('slots', { side: 1, wins: 1 });
+  const { hit, land } = perf.slots;
+  const at = (t) => performance(perf, t).effects.slots;
+  assert.ok(at((hit + land) / 2).angle < Math.PI / 4);
+  assert.equal(at(land).angle, Math.PI / 2);
+  assert.ok(Math.abs(at(land).centreY - 44) < 1e-6);
+  assert.equal(at(land + 1).travel, at(land).travel);
 });

@@ -32,20 +32,19 @@ export const RefMap = {
 };
 
 const R = RefMap;
+export const LegRows = { socket: 512, hip: 520, ankle: 547 };
 const both = (left, right) => ({ left, right });
 
 export const MascotRig = {
   size: { width: 120, height: 180 },
   centerX: 60,
-  shoulder: both(R.point(163, 380), R.point(R.mirroredX(163), 380)),
-  elbowRest: both(R.point(143, 442), R.point(R.mirroredX(143), 442)),
-  restHand: both(R.point(140, 497), R.point(R.mirroredX(140), 497)),
-  hip: both(R.point(196, 520), R.point(293, 520)),
-  mouth: R.point(259, 355),
-  eyes: both(R.point(232, 291), R.point(284, 292)),
+  shoulder: both(R.point(159, 404), R.point(R.mirroredX(159), 404)),
+  elbowRest: both(R.point(143, 451), R.point(R.mirroredX(143), 451)),
+  restHand: both(R.point(140, 492), R.point(R.mirroredX(140), 492)),
+  hip: both(R.point(196, LegRows.hip), R.point(293, LegRows.hip)),
+  mouth: R.point(263, 355),
+  eyes: both(R.point(233, 298), R.point(287, 299)),
   headTop: { x: 60, y: 172 },
-  /** The hand that is pinned to the cursor while hanging from it. */
-  hangHand: { x: 104, y: 127 },
 };
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 MascotRig.upperArm = dist(MascotRig.elbowRest.left, MascotRig.shoulder.left);
@@ -63,6 +62,20 @@ MascotRig.armTarget = (side, swing) => {
   return { x: s.x + Side.sign(side) * Math.sin(swing) * MascotRig.armLength, y: s.y - Math.cos(swing) * MascotRig.armLength };
 };
 
+/** The trouser leg runs from a fixed socket inside the glass to the moving boot.
+ * Preserve the sole trajectory used by walk() for ground contact. */
+MascotRig.solveLeg = (side, foot) => {
+  const hip = MascotRig.hip[side];
+  const roll = foot.offset.x * 0.025 + Side.sign(side) * foot.toeUp * 0.5;
+  const length = (LegRows.ankle - LegRows.hip) * R.scale;
+  const socket = { x: hip.x, y: hip.y + (LegRows.hip - LegRows.socket) * R.scale };
+  const ankle = {
+    x: hip.x + foot.offset.x * 0.6 + length * Math.sin(roll),
+    y: hip.y + foot.offset.y - length * Math.cos(roll),
+  };
+  return { socket, ankle, roll };
+};
+
 /** The arm is a rigid piece cut from the reference: it swings about the shoulder and keeps its shape.
  *  Only the direction of `target` matters; the fist always ends at full reach along it. */
 MascotRig.solveArm = (side, target) => {
@@ -76,6 +89,19 @@ MascotRig.solveArm = (side, target) => {
   };
   return { shoulder: s, elbow: turned(elbow0), hand: turned(rest) };
 };
+
+MascotRig.grip = (side, target, bend = 0) => {
+  const { elbow, hand } = MascotRig.solveArm(side, target);
+  if (!bend) return hand;
+  const x = hand.x - elbow.x, y = hand.y - elbow.y;
+  return {
+    x: elbow.x + x * Math.cos(bend) - y * Math.sin(bend),
+    y: elbow.y + x * Math.sin(bend) + y * Math.cos(bend),
+  };
+};
+
+/** Pin the cursor to the actual reach of the raised right hand. */
+MascotRig.hangHand = MascotRig.solveArm('right', MascotRig.armTarget('right', Math.PI - 0.26)).hand;
 
 /** One art pixel in sprite units (3 reference px per art pixel). */
 export const CELL = 3 * RefMap.scale;

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { SPIT_RELEASE, cues, makePerformance } from '../src/animator.mjs';
 import { PHRASE_CLIPS } from '../src/phrase-clips.mjs';
 import {
-  BurstCounter, COOLDOWNS, ChatterClock, ReturnWatch, TRIGGER_PHRASES, TriggerGate, classifySystemEvent,
+  BurstCounter, COOLDOWNS, ChatterClock, ReturnWatch, TRIGGER_PHRASES, TriggerGate, chatterGap, classifySystemEvent,
 } from '../src/triggers.mjs';
 
 test('every trigger names an existing phrase, and every phrase has a trigger', () => {
@@ -73,18 +73,58 @@ test('every floor action has a phrase, and drinking has several to pick from', (
     assert.ok(COOLDOWNS.action.triggers.has(action), action);
   }
   assert.ok(TRIGGER_PHRASES.drunk.length >= 3);
-  assert.ok(TRIGGER_PHRASES.chatter.length >= 5);
+  assert.ok(TRIGGER_PHRASES.chatter.length >= 60);
+  for (const [name, keys] of Object.entries(TRIGGER_PHRASES)) assert.equal(new Set(keys).size, keys.length, name);
 });
 
-test('chatter waits a random gap after the last phrase and holds its turn while he cannot talk', () => {
-  const clock = new ChatterClock(100, 200, () => 0.5);         // gap of 150 s
-  assert.equal(clock.isDue(0, true), false);
-  assert.equal(clock.isDue(149, true), false);
-  assert.equal(clock.isDue(151, false), false);                // asleep or busy: not now
-  assert.equal(clock.isDue(160, true), true);
-  clock.heard(160);
-  assert.equal(clock.isDue(200, true), false);
-  assert.equal(clock.isDue(311, true), true);
+test('all clips can play without a click, a microphone, desktop pranks or system events', () => {
+  const automatic = [
+    'appStart', 'chatter', 'run', 'jump', 'sit', 'sleep', 'stretch', 'smoke', 'hookah', 'spit',
+    'drunk', 'vomit', 'burger', 'pizza', 'floatOn', 'slotsWin', 'slotsWinAgain', 'slotsLoss', 'slotsBroke', 'slotsSmash',
+  ];
+  assert.deepEqual(new Set(automatic.flatMap((name) => TRIGGER_PHRASES[name])), new Set(PHRASE_CLIPS.map((c) => c.key)));
+});
+
+test('free movement allows chatter but scenes, queued actions and cursor jumps do not', async () => {
+  const { MascotController } = await import('../src/controller.mjs');
+  const controller = new MascotController({ getScreen: () => ({ work: { minX: 0, maxX: 1600, minY: 0 } }) });
+  assert.equal(controller.chatterTrigger, 'chatter');
+  controller.state = { type: 'walk', run: true };
+  assert.equal(controller.chatterTrigger, 'run');
+  controller.state = { type: 'leap', jump: { chaseCursor: false } };
+  assert.equal(controller.chatterTrigger, 'jump');
+  controller.state.jump.chaseCursor = true;
+  assert.equal(controller.chatterTrigger, null);
+  controller.state = { type: 'perform', perf: { kind: 'sleep' } };
+  assert.equal(controller.chatterTrigger, null);
+  controller.state = { type: 'walk', run: false };
+  controller.pendingPerformance = { kind: 'slots' };
+  assert.equal(controller.chatterTrigger, null);
+});
+
+test('20% of intervals are short, 70% are 150–180 s and 10% are long', () => {
+  const counts = [0, 0, 0];
+  for (let i = 0; i < 1000; i++) {
+    const gap = chatterGap(() => i / 1000);
+    assert.ok(gap >= 60 && gap <= 240);
+    counts[gap < 150 ? 0 : gap < 180 ? 1 : 2]++;
+  }
+  assert.deepEqual(counts, [200, 700, 100]);
+});
+
+test('ordinary speech leaves a quiet gap without starving chatter or causing a backlog', () => {
+  const clock = new ChatterClock(() => 0.2);
+  assert.equal(clock.isDue(0), false);
+  for (let t = 10; t <= 140; t += 10) clock.heard(t);
+  assert.equal(clock.isDue(149), false);
+  assert.equal(clock.isDue(150), true);
+  clock.heard(151);
+  assert.equal(clock.isDue(156), false);
+  assert.equal(clock.isDue(157), true);
+  assert.equal(clock.isDue(400), true);
+  clock.heard(403, true);
+  assert.equal(clock.isDue(552), false);
+  assert.equal(clock.isDue(553), true);
 });
 
 test('drinking marks the moment to speak: sick or not, before the bottle is thrown', () => {
