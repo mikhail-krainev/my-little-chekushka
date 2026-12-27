@@ -1,6 +1,8 @@
 // Renderer entry: one transparent full-screen layer that holds the mascot, its speech bubble, broken glass, smoke and burns.
 // The main process keeps the window click-through; this module asks it to catch the mouse only over the mascot.
 import { setWinterEnabled, winterEnabled } from './winter-art.mjs';
+import { nextSnowLine } from './snow-dive.mjs';
+import { SnowDragSamples, mascotHitShape } from './snow-projectile.mjs';
 import { Winter } from './winter.mjs';
 import { loadBaba, drawDelivery } from './delivery.mjs';
 import { loadFog, drawFog, fogBounce, drawCourse } from './fog-draw.mjs';
@@ -18,7 +20,8 @@ import { ShatterWorld } from './shatter.mjs';
 import { isWorthAnswering, replyTopic } from './replies.mjs';
 import { PhrasePlayer, randomPhrase } from './talk.mjs';
 import { BurstCounter, ChatterClock, ReturnWatch, TRIGGER_PHRASES, TriggerGate, classifySystemEvent } from './triggers.mjs';
-import { drawSmokes, drawWorld } from './shatter-draw.mjs';
+import { HeldDrag } from './held-drag.mjs';
+import { drawSmokes, drawWorld, GlassPaintGate } from './shatter-draw.mjs';
 
 const MAX_FRAME_STEP = 1 / 30;
 /** The caption stays up a little after the clip ends. */
@@ -58,8 +61,10 @@ let controller = null;
 let cursor = { x: 0, y: 0 };       // y up
 let ignoring = true;
 let buttonHover = null;
-let snowmanHover = false;
-let glassWasActive = false;
+let snowHover = '';
+const lastSnowLine = {};
+let nextSnowLineAt = 0;
+let glassPaint = new GlassPaintGate();
 let lastSplat = null;
 let smokeWasActive = false;
 let dirty = [];                    // rects (y down) painted on the mascot layer last frame
@@ -82,7 +87,23 @@ const wheelPoint = () => ({ x: cursor.x, y: screen.height - cursor.y });
 const openWheel = () => wheel.show(mic.menuRect(micRect()), screen, wheelPoint());
 let voiceHoldUntil = 0;
 
-const mouse = { down: false, dragging: false, start: { x: 0, y: 0 }, samples: [], inside: false };
+const mouse = new HeldDrag({
+  begin: p => controller.dragBegan(p), move: p => controller.dragMoved(p),
+  end: velocity => controller.dragEnded(velocity), click: () => controller.clicked(),
+});
+mouse.inside = false;
+const localPoint = e => ({ x: e.clientX, y: screen.height - e.clientY });
+const nativeTime = e => e.timeStamp / 1000;
+const globalTime = p => Number.isFinite(p?.at) ? (p.at - performance.timeOrigin) / 1000 : clock();
+const snowSamples = new SnowDragSamples();
+let nextSnowHitVoiceAt=0;
+function capturePoint(point, time) {
+  if (winter?.bank.held) {
+    if (!snowSamples.sample(point,time)) return;
+    winter.bank.moveHeld(point.x - winter.left, point.y - screen.work.minY);
+  }
+  if (!mouse.down || mouse.sample(point, time)) cursor = point;
+}
 
 function applyScreen(info) {
   wheel.close();
@@ -97,15 +118,17 @@ function applyScreen(info) {
     c.style.width = `${info.width}px`; c.style.height = `${info.height}px`;
   }
   world = newWorld();
+  glassPaint = new GlassPaintGate();
+  lastSplat = null;
   resetWinter();
   dirty = [];
 }
 
 function resetWinter() {
+  snowSamples.reset();
   winter?.dispose();
   setWinterEnabled(settings.winter !== false);
   winter = winterEnabled ? new Winter(screen) : null;
-  lastPaint = -Infinity;
 }
 
 function newWorld() {
@@ -211,53 +234,46 @@ const inside = (r, p) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= 
 
 /** Turns the cursor and the mouse buttons into hover / click / drag / throw. */
 function updateMouse() {
-  const over = inside(controller.frame, cursor) && !controller.isHanging && !controller.isChasingFolder;
+  const over = !winter?.bank.held && inside(controller.frame, cursor) && !controller.isHanging && !controller.isChasingFolder;
   if (!wheel.open && over !== mouse.inside) { mouse.inside = over; controller.hoverChanged(over); }
 
-  if (mouse.down) {
-    if (!mouse.dragging && Math.hypot(cursor.x - mouse.start.x, cursor.y - mouse.start.y) > Config.dragThreshold) {
-      mouse.dragging = true;
-      controller.dragBegan(cursor);
-    }
-    if (mouse.dragging) {
-      const now = clock();
-      mouse.samples.push({ time: now, point: { ...cursor } });
-      mouse.samples = mouse.samples.filter((s) => now - s.time <= Config.velocityWindow);
-      controller.dragMoved(cursor);
-    }
-  }
-
   const nextButton = wheel.open ? null : hoveredButton();
-  const overSnowman = !wheel.open && !mouse.down && !!winter?.bank.hit(
-    cursor.x - winter.left, cursor.y - screen.work.minY);
-  if (!wheel.open && (buttonHover !== nextButton || snowmanHover !== overSnowman)) {
-    document.body.style.cursor = nextButton || overSnowman ? 'pointer' : '';
-  }
-  snowmanHover = overSnowman;
+  const snow = !wheel.open && !mouse.down && winter?.bank.hit(cursor.x-winter.left,cursor.y-screen.work.minY);
+  const nextSnow = winter?.bank.held ? 'grabbing' : snow ? (snow.layers?.length >= 2 ? 'pointer' : 'grab') : '';
+  if (!wheel.open && (buttonHover !== nextButton || snowHover !== nextSnow))
+    document.body.style.cursor = nextButton ? 'pointer' : nextSnow;
+  snowHover = nextSnow;
   buttonHover = nextButton;
   const overButton = wheel.open ? wheel.update(wheelPoint()) : buttonHover !== null;
   mic.setHovered(over || overButton);
-  const wantCapture = mouse.down || over || overButton || overSnowman;
+  const wantCapture = mouse.down || over || overButton || !!nextSnow;
   if (wantCapture === ignoring) { ignoring = !wantCapture; api.setIgnoreMouse(ignoring); }
 }
 
-function releaseMouse() {
-  if (!mouse.down) return;
-  const wasDragging = mouse.dragging;
-  mouse.down = false; mouse.dragging = false;
-  if (!wasDragging) { controller.clicked(); return; }
-  let v = { x: 0, y: 0 };
-  const first = mouse.samples[0], last = mouse.samples[mouse.samples.length - 1];
-  if (first && last && last.time - first.time > 0.01) {
-    const dt = last.time - first.time;
-    v = { x: (last.point.x - first.point.x) / dt, y: (last.point.y - first.point.y) / dt };
+function snowVoice(event) {
+  const now=clock(),hit=event==='hit';
+  if(mic.isOn || (hit?now<nextSnowHitVoiceAt:phrases.isTalking||controller.hasScriptedSpeech||now<nextSnowLineAt))return;
+  const key=nextSnowLine(event,lastSnowLine[event]),clip=phrases.clip(key);
+  if(!clip)return;
+  lastSnowLine[event]=key;
+  if(hit)nextSnowHitVoiceAt=now+1.2;
+  nextSnowLineAt=now+2;
+  say(clip);
+}
+
+function releaseSnow(x,y,cancel=false,time=clock(),velocity) {
+  if(!winter?.bank.held)return;
+  if(!cancel&&!velocity){
+    snowSamples.sample({x,y},time);
+    velocity=snowSamples.velocity(time);
   }
-  controller.dragEnded(v);
+  const event=winter.bank.drop(x-winter.left,y-screen.work.minY,cancel,velocity??{x:0,y:0});
+  snowSamples.reset();
+  if(event==='built')snowVoice('built');
+  else if(event==='thrown')sfx.play('swish',{gain:.55});
 }
 
 function updateWinter(now) {
-  if (now < winter.nextStep - .002) return;
-  winter.nextStep = now + 1 / 30;
   const { pos, pose, fog } = controller;
   const { spriteScale: scale, spritePad: pad } = Config;
   const floor = screen.work.minY;
@@ -274,7 +290,27 @@ function updateWinter(now) {
   if (guest) contacts.push({ id: 'baba', x: pos.x + pad + guest.x * scale,
     y: pos.y + pad + guest.y * scale - floor, radius: 42 });
   if (fog) contacts.push({ id: 'fog', x: fog.x, y: fog.y + fogBounce(fog) - floor, radius: 19 });
-  winter.update(now, wheel.open || mouse.down ? null : { x: cursor.x, y: cursor.y - floor }, contacts);
+  const bank=winter.bank;
+  // Keep the preceding transformed pose while holding/flying so even a very
+  // fast throw cannot tunnel through a mascot moving in the opposite direction.
+  let target;
+  if(bank.held || bank.flying.length){
+    const shape=mascotHitShape(pos,pose,{x:winter.left,y:floor});
+    if(bank.flying.length)target={previous:winter.hitShape??shape,current:shape,onHit:hit=>{
+      if(controller.snowballHit({...hit,x:hit.x+winter.left,y:hit.y+floor}))snowVoice('hit');
+    }};
+    winter.hitShape=shape;
+  }else winter.hitShape=null;
+  winter.update(now, wheel.open || mouse.down ? null : { x: cursor.x, y: cursor.y - floor }, contacts,target);
+  const s=!wheel.open && !mouse.down && bank.visitorTarget();
+  if (s) {
+    const valid=()=>winter?.bank===bank && bank.men.includes(s);
+    if (controller.visitSnowman(s.x+winter.left,s.layers[0].r,valid,dir=>{
+      if (!valid() || !bank.crumble(s,dir)) return false;
+      snowVoice('smashed');
+      return true;
+    },s.layers)) bank.nextVisit=bank.time+32;
+  }
 }
 
 function drawMascotLayer() {
@@ -322,6 +358,7 @@ function drawMascotLayer() {
 
   mainCtx.save();
   mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  winter?.drawAir(mainCtx,dirty);
   const visible = micStatus.isVisible ? micStatus : settings.subtitles ? bubble : null;
   const rect = visible?.draw(mainCtx, { width, height, work: screen.work });
   mainCtx.restore();
@@ -346,8 +383,7 @@ function drawGlassLayer() {
   const moving = world.bottles.length || world.shards.length || world.droplets.length
     || world.spits.length || world.burns.length || world.junk.length;
   const active = !!(moving || world.splats.length);
-  if (!active && !glassWasActive) return;
-  glassWasActive = active;
+  if (!glassPaint.needsPaint(world)) return;
   glassCtx.setTransform(1, 0, 0, 1, 0, 0);
   if (lastSplat) {
     // Includes satellite drops (2.1 radii) and the longest trail plus its bead.
@@ -379,8 +415,6 @@ function drawSmokeLayer() {
 }
 
 let last = clock();
-let lastPaint = -Infinity;
-const REST_FPS = 12;
 function frame() {
   requestAnimationFrame(frame);
   if (!screen || !controller) return;
@@ -396,13 +430,7 @@ function frame() {
   chatterIfDue();
   world.step(dt);
   if (winter) updateWinter(now);
-  // Follow the display throughout motion, including transitions into and out of sleep.
-  const resting = (controller.state.type === 'idle' || controller.pose.effects.zzz) && !controller.blendFrom
-    && !mouse.down && !mic.isVisible && !phrases.isTalking;
-  if (!resting || now - lastPaint >= 1 / REST_FPS - .002) {
-    lastPaint = now;
-    drawMascotLayer();
-  }
+  drawMascotLayer(); // Even breathing, sleep and snow follow the native display callbacks.
   drawGlassLayer();
   drawSmokeLayer();
 }
@@ -429,7 +457,7 @@ async function start() {
     listFolders: () => api.listFolders(),
     moveFolder: (name, point) => api.moveFolder(name, point),
     throwCursor: (request) => api.throwCursor(request),
-    wobbleCursor: (request) => api.wobbleCursor(request),
+    wobbleCursor: request => { if (settings.fightCursor !== false) api.wobbleCursor(request); },
     nudgeCursor: (request) => api.nudgeCursor(request),
     deliveryVoice: key => say(phrases.clip(key), { always: true }),
     chaseVoice: (keys, fog) => say(randomPhrase(keys.map(key => phrases.clip(key)).filter(Boolean)), { fog, always: true }),
@@ -440,18 +468,19 @@ async function start() {
         type: (text) => searchBar.setText(text, clock()),
         zap: () => searchBar.zap(clock()),
       },
-      throwBottle: (kind, origin, velocity, angle) => { glassWasActive = true; world.throwBottle(kind, origin, velocity, angle); },
-      toss: (kind, origin, velocity) => { glassWasActive = true; world.toss(kind, origin, velocity); },
-      spit: (origin, target) => { glassWasActive = true; world.launchSpit(origin, target); },
+      throwBottle: (kind, origin, velocity, angle) => { world.throwBottle(kind, origin, velocity, angle); },
+      toss: (kind, origin, velocity) => { world.toss(kind, origin, velocity); },
+      spit: (origin, target) => { world.launchSpit(origin, target); },
       smoke: (origin, opts) => world.puffSmoke(origin, opts),
-      burn: (at) => { glassWasActive = true; world.burn(at); },
+      snowTrail: (x,dir) => winter?.bank.slideTrail(x-winter.left,dir),
+      burn: (at) => { world.burn(at); },
     },
   });
   controller.onClick = onClick;
   controller.onEvent = sayFor;
 
   api.onCursor((p) => {                    // main already sends y up
-    cursor = p;
+    capturePoint(p, globalTime(p));
     if (userReturn.update(p, clock())) sayFor('userBack');
   });
   api.onScreen((next) => { applyScreen(next); controller.pos = { ...controller.pos }; });
@@ -468,8 +497,21 @@ async function start() {
   });
   api.onFolderDrag((point) => controller.folderDragged(point));
   let leftDown = false;
-  api.onLeftButton((down) => {
-    if (!down) releaseMouse();
+  api.onLeftButton(packet => {
+    const down = packet.down ?? packet;
+    if (!down && mouse.down) {
+      const t = globalTime(packet);
+      if (Number.isFinite(packet.x)) capturePoint(packet, t);
+      mouse.release(t);
+    }
+    if (!down && leftDown && winter?.bank.held) {
+      // Prefer the exact DOM release coordinates; global state is the fallback outside the window.
+      const held=winter.bank.held, time=globalTime(packet);
+      const point=Number.isFinite(packet.x)?{x:packet.x,y:packet.y}:{...cursor};
+      snowSamples.sample(point,time);
+      const velocity=snowSamples.velocity(time);
+      setTimeout(()=>{ if(winter?.bank.held===held)releaseSnow(point.x,point.y,false,time,velocity); },32);
+    }
     if (down && !leftDown && wheel.open && ignoring) wheel.close();
     leftDown = down;
   });
@@ -484,19 +526,38 @@ async function start() {
   });
   window.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    cursor = localPoint(e);
     if (wheel.open) { wheel.click({ x: e.clientX, y: e.clientY }); return; }
-    if (winter?.bank.breakAt(e.clientX - winter.left, winter.bottom - e.clientY)) return;
     const button = hoveredButton();
     if (button === 'menu') { openWheel(); return; }
     if (button === 'mic') { api.toggleVoice(); return; }
     if (button === 'winter') { api.toggleWinter(); return; }
     if (button === 'subtitles') { api.toggleSubtitles(); return; }
+    if (winter) {
+      const x=e.clientX-winter.left,y=winter.bottom-e.clientY;
+      if (winter.bank.breakAt(x,y)) { snowVoice('broken'); return; }
+      if (winter.bank.grab(x,y)) { snowSamples.press(cursor,nativeTime(e)); return; }
+    }
     if (!inside(controller.frame, cursor)) return;
-    mouse.down = true; mouse.dragging = false; mouse.start = { ...cursor };
-    mouse.samples = [{ time: clock(), point: { ...cursor } }];
+    mouse.press(cursor, nativeTime(e));
   });
-  window.addEventListener('mouseup', (e) => { if (e.button === 0) releaseMouse(); });
-  window.addEventListener('blur', releaseMouse);
+  window.addEventListener('pointermove', e => {
+    if ((!mouse.down && !winter?.bank.held) || e.pointerType !== 'mouse') return;
+    for (const sample of e.getCoalescedEvents?.() ?? []) capturePoint(localPoint(sample), nativeTime(sample));
+    capturePoint(localPoint(e), nativeTime(e));
+  });
+  window.addEventListener('mousemove', e => {
+    if (winter?.bank.held) capturePoint(localPoint(e), nativeTime(e));
+  });
+  window.addEventListener('mouseup', e => {
+    if (e.button!==0) return;
+    releaseSnow(e.clientX,screen.height-e.clientY,false,nativeTime(e));
+    if (mouse.down) {
+      capturePoint(localPoint(e), nativeTime(e));
+      mouse.release(nativeTime(e));
+    }
+  });
+  window.addEventListener('blur', () => { releaseSnow(cursor.x,cursor.y,true); mouse.release(clock()); });
   requestAnimationFrame(frame);
   setTimeout(() => sayFor('appStart'), GREETING_DELAY_MS);
 }

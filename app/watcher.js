@@ -9,38 +9,51 @@ const { execFile } = require('node:child_process');
 
 const FILE_DEBOUNCE_MS = 1500;
 const APP_POLL_MS = 4000;
-const MAX_TRACKED_PATHS = 500;
 const WATCHED_FOLDERS = ['Desktop', 'Documents', 'Downloads'];
 const IGNORED_SUFFIXES = ['.crdownload', '.download', '.part', '.tmp', '.swp'];
 
 class SystemWatcher {
-  constructor(onEvent) {
+  constructor(onEvent, listApps = listUserApps) {
+    this.listApps = listApps;
     this.onEvent = onEvent;
     this.watchers = [];
     this.lastSeen = new Map();
     this.knownApps = null;
     this.pollTimer = null;
+    this.generation = 0;
+    this.polling = false;
   }
 
   start() {
+    if (this.pollTimer !== null) return;
     this.#watchFolders();
+    this.pollTimer = setInterval(() => {
+      this.#expire(performance.now()); // Release a finished burst even if no more file events arrive.
+      this.#pollApps();
+    }, APP_POLL_MS);
     this.#pollApps();
-    this.pollTimer = setInterval(() => this.#pollApps(), APP_POLL_MS);
   }
 
   stop() {
+    this.generation++;
+    this.knownApps = null;
+    this.lastSeen.clear();
     this.watchers.forEach((w) => w.close());
     this.watchers = [];
     clearInterval(this.pollTimer);
+    this.pollTimer = null;
   }
 
   #watchFolders() {
+    const generation = this.generation;
     for (const name of WATCHED_FOLDERS) {
       const folder = path.join(os.homedir(), name);
       if (!fs.existsSync(folder)) continue;
       try {
         // Recursive watching is native on macOS and Windows, which are the platforms we ship.
-        const watcher = fs.watch(folder, { recursive: true }, (_type, file) => file && this.#onFsChange(path.join(folder, file), name));
+        const watcher = fs.watch(folder, { recursive: true }, (_type, file) => {
+          if (file && generation === this.generation) this.#onFsChange(path.join(folder, file), name);
+        });
         watcher.on('error', (err) => console.error(`watch ${folder} failed:`, err.message));
         this.watchers.push(watcher);
       } catch (err) {
@@ -52,26 +65,34 @@ class SystemWatcher {
   #onFsChange(fullPath, folder) {
     const name = path.basename(fullPath);
     if (name.startsWith('.') || name.startsWith('~$') || IGNORED_SUFFIXES.some((s) => name.endsWith(s))) return;
-    if (this.#isDuplicate(fullPath, FILE_DEBOUNCE_MS)) return;
+    const now = performance.now();
+    this.#expire(now);
+    if (this.lastSeen.has(fullPath)) return;
+    this.lastSeen.set(fullPath, now);
     // fs.watch only says "something changed": existence tells created from deleted.
-    fs.stat(fullPath, (err, stats) => this.onEvent(err
-      ? { type: 'fileDeleted', name, folder }
-      : { type: 'fileCreated', name, folder, isDirectory: stats.isDirectory() }));
+    const generation = this.generation;
+    fs.stat(fullPath, (err, stats) => {
+      if (generation !== this.generation) return;
+      this.onEvent(err ? { type: 'fileDeleted', name, folder }
+        : { type: 'fileCreated', name, folder, isDirectory: stats.isDirectory() });
+    });
   }
 
-  #isDuplicate(key, windowMs) {
-    const now = Date.now();
-    const last = this.lastSeen.get(key);
-    if (last !== undefined && now - last < windowMs) return true;
-    this.lastSeen.set(key, now);
-    if (this.lastSeen.size > MAX_TRACKED_PATHS) {
-      for (const [k, v] of this.lastSeen) if (now - v > 60_000) this.lastSeen.delete(k);
+  #expire(now) {
+    // Insertion order is timestamp order. Each expired entry is visited and removed just once.
+    for (const [key, seen] of this.lastSeen) {
+      if (now - seen < FILE_DEBOUNCE_MS) break;
+      this.lastSeen.delete(key);
     }
-    return false;
   }
 
   #pollApps() {
-    listUserApps((err, apps) => {
+    if (this.polling) return;
+    this.polling = true;
+    const generation = this.generation;
+    this.listApps((err, apps) => {
+      this.polling = false;
+      if (generation !== this.generation) return;
       if (err) return;
       if (this.knownApps) {
         for (const app of apps) if (!this.knownApps.has(app)) this.onEvent({ type: 'appLaunched', name: app });

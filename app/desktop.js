@@ -402,25 +402,36 @@ class FolderWindowWatcher {
     this.timer = null;
     this.polling = false;
     this.lastError = null;
+    this.generation = 0;
   }
 
   start() {
+    if (this.timer !== null) return;
     this.timer = setInterval(() => this.#poll(), WINDOW_POLL_MS);
     this.#poll();
   }
 
-  stop() { clearInterval(this.timer); }
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.generation++;
+    this.known = null;
+    this.lastError = null;
+  }
 
   async #poll() {
     if (this.polling) return;
     this.polling = true;
+    const generation = this.generation;
     try {
       const windows = await this.backend.listFolderWindows();
+      if (generation !== this.generation) return;
       const ids = new Set(windows.map((w) => w.id));
       if (this.known) for (const w of windows) if (!this.known.has(w.id)) this.onOpened(w);
       this.known = ids;
       this.lastError = null;
     } catch (err) {
+      if (generation !== this.generation) return;
       if (err.message !== this.lastError) console.error('folder windows:', err.message);   // log each new failure once
       this.lastError = err.message;
     } finally {

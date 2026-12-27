@@ -16,21 +16,51 @@ test('ground contact compresses snow, kicks powder and leaves a recovering print
   assert.equal(b.powder.length, 0);
 });
 
-test('cursor must roll continuously in snow; finished figures melt', () => {
-  const b = new Snowbank(600);
-  b.roll(10, 4);
-  b.roll(99, 34);
-  b.roll(192, 3);
-  assert.equal(b.ball, null);
-  for (let x = 200; x < 340; x += 8) b.roll(x, 6);
-  assert.ok(b.ball);
-  for (let x = 340; x < 442; x += 8) b.roll(x, 6);
-  assert.equal(b.men.length, 1);
-  for (let i = 0; i < 950; i++) b.step(.05);
-  assert.equal(b.men.length, 0);
-  assert.equal(b.ball, null);
+function loose(b,start,end,step=8) {
+  b.roll(start,5);
+  for(let x=start+step;x<end;x+=step) b.roll(x,5);
+  b.roll(end,5); b.roll(end,90);
+  return b.men.at(-1);
+}
+function stack(b,small,base) {
+  const r=small.layers[0].r, top=base.layers.at(-1);
+  assert.ok(b.grab(small.x,5+r));
+  b.moveHeld(base.x,top.y+top.r+.68*r);
+  return b.drop(base.x,top.y+top.r+.68*r);
+}
+function build(b) {
+  const base=loose(b,40,312), mid=loose(b,410,534), head=loose(b,665,721);
+  assert.equal(stack(b,mid,base),'built');
+  assert.equal(stack(b,head,base),'crowned');
+  return base;
+}
+test('distance grows actual material; rolling alone never fabricates a finished man', () => {
+  const b=new Snowbank(900);
+  const base=build(b);
+  assert.deepEqual(base.layers.map(l=>l.r),[22,12.75,8.5]);
+  assert.equal(b.men.length,1);
+  for(let i=0;i<1840;i++) b.step(.05);
+  assert.equal(b.men.length,0);
 });
-
+test('wrong size, distant drop, cancelled grab and cursor warp do not create stacks', () => {
+  const b=new Snowbank(900);
+  b.roll(15,4); b.roll(350,4); assert.equal(b.ball,null);
+  const small=loose(b,400,462), big=loose(b,80,250);
+  assert.equal(stack(b,big,small),null);
+  assert.equal(b.men.length,2);
+  const oldX=small.x;
+  assert.ok(b.grab(oldX,small.layers[0].y));
+  b.moveHeld(big.x,44); b.drop(big.x,44,true);
+  assert.equal(small.x,oldX);
+  for(const s of b.men) assert.equal(s.layers.length,1);
+});
+test('frame rate does not affect the outcome of an equal cursor gesture', () => {
+  for (const hz of [30,60,120,144,165,240]) {
+    const b=new Snowbank(1000);
+    for(let i=0;i<=hz;i++) { b.roll(80+256*i/hz,6); b.step(1/hz); }
+    assert.equal(Math.round(b.ball.r*1000),21000);
+  }
+});
 test('edge crossings and long sessions keep particles and snow depth bounded', () => {
   const b = new Snowbank(1024);
   for (let i = 0; i < 3000; i++) {
@@ -59,16 +89,21 @@ test('a planted boot emits no repeated puffs or waves and the strip can sleep', 
   assert.ok(b.left >= b.right);
 });
 
-test('only visible snowman pixels respond, once, even during melting', () => {
-  const b = new Snowbank(500);
-  b.men.push({x:100, life:30}, {x:250, life:1.5});
-  for (const [x, y] of [[111,30],[100,2],[250,31],[100,48]]) assert.equal(b.breakAt(x,y), false);
-  assert.ok(b.hit(100,44));
-  assert.ok(b.breakAt(100,30));
-  assert.equal(b.breakAt(100,30), false);
-  assert.equal(b.men.length, 1);
-  assert.ok(b.breakAt(250,18));
-  assert.ok(b.powder.length > 0);
-  for (let i = 0; i < 60; i++) b.step(1/30);
-  assert.equal(b.powder.length, 0);
+test('actual figure silhouette responds (including brim), excluded snow and empty space never capture', () => {
+  const b=new Snowbank(900), s=build(b), l=s.layers.at(-1);
+  assert.equal(b.hit(s.x+.85*l.r,l.y+.87*l.r),s);
+  assert.equal(b.hit(s.x+40,l.y),undefined);
+  assert.equal(b.hit(s.x,2),undefined);
+  assert.ok(b.breakAt(s.x,l.y));
+  assert.equal(b.breakAt(s.x,l.y),false);
+  assert.equal(b.men.length,0); assert.ok(b.powder.length>=16);
+  for(let i=0;i<120;i++) b.step(1/60);
+  assert.equal(b.powder.length,0);
+});
+test('fresh creations get a grace period; while arranging a third ball the visitor waits', () => {
+  const b=new Snowbank(900),s=build(b);
+  assert.equal(b.visitorTarget(),undefined); b.step(13); assert.equal(b.visitorTarget(),s);
+  const extra=loose(b,800,840);
+  b.grab(extra.x,extra.layers[0].y); assert.equal(b.visitorTarget(),undefined);
+  b.drop(extra.x,extra.layers[0].y,true); assert.equal(b.visitorTarget(),s);
 });

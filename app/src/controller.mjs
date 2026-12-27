@@ -4,6 +4,7 @@
 // Coordinates: y up, origin bottom-left of the screen layer. `pos` is the origin of the mascot box (sprite + margin).
 import { chaseFrame, chaseScene, FOG_REACTIONS, END as CHASE_END } from './chase.mjs';
 import { DELIVERY, deliveryFrame, order } from './delivery.mjs';
+import { snowDivePose, planDive, divePosition, SNOW_LAUNCH, SNOW_HIT, SNOW_SLIDE_END, SNOW_END } from './snow-dive.mjs';
 import * as Animator from './animator.mjs';
 import { Config, MascotRig, Side, clamp, rand } from './geometry.mjs';
 import { blendPoses, newFace } from './pose.mjs';
@@ -173,6 +174,22 @@ export class MascotController {
     if (this.canBeInterrupted) this.#schedule(perf); else this.pendingPerformance = perf;
   }
 
+  /** Autonomous, never steals an explicit action, a drag or a scripted performance. */
+  visitSnowman(x,r,valid,strike,layers) {
+    if (this.pendingScene || this.pendingPerformance || !['idle','walk'].includes(this.state.type) || !valid() || this.now<(this.snowBlockedUntil??0)) return false;
+    const w=this.env.getScreen().work, center=this.pos.x+SIZE.width/2;
+    const preferred=x>=center?1:-1;
+    const plan=planDive(x,r,preferred,w,layers) ?? planDive(x,r,-preferred,w,layers);
+    if (!plan) { this.snowBlockedUntil=this.now+1; return false; }
+    const scene={kind:'snowDive',dir:plan.dir,valid,strike,plan};
+    const target={x:plan.start-Config.spritePad-60*Config.spriteScale,y:w.minY-Config.spritePad};
+    if(this.#isOnFloor && Math.abs(this.pos.x-target.x)>4) {
+      this.pendingPerformance=null;this.pendingScene=scene;
+      this.state={type:'walk',to:target,until:this.now+Math.abs(this.pos.x-target.x)/Config.walkSpeed+1,run:false};
+    } else this.#startScene(scene,target);
+    return true;
+  }
+
   /** A folder window opened at `rect` ({ x, y, width, height }, y up): leap over and peek in. */
   peekInto(rect) {
     if (!this.canBeInterrupted || this.#isBusyWithPrank || !this.#allows('peekFolders')) return;
@@ -227,6 +244,26 @@ export class MascotController {
 
   dragMoved(cursor) {
     this.pos = { x: cursor.x - this.grab.x, y: cursor.y - this.grab.y };
+  }
+
+  /** A snowball is a local in-app projectile: never moves the real cursor.
+   * Cancel any staged act, throw him visibly away from the impact, then let
+   * ordinary air/land physics handle floor and wall bounces and recovery. */
+  snowballHit({vx,vy,r,x}) {
+    if(this.state.type==='dragged')return false;
+    if(this.state.type==='scene' && this.state.scene.kind==='search')this.env.overlay.search?.zap();
+    this.pendingPerformance=null;this.pendingScene=null;this.throwPlanned=false;
+    const speed=Math.hypot(vx,vy),mass=clamp((r-5)/19,0,1),force=clamp(speed/1400,.2,1);
+    const direction=Math.abs(vx)>45?Math.sign(vx):Math.sign(this.pos.x+SIZE.width/2-x)||this.dir;
+    const push=(330+520*mass)*(.65+.35*force);
+    const lift=(255+220*mass)*(.78+.22*force);
+    const airborne=this.state.type==='air';
+    this.vel={x:clamp((airborne?this.vel.x*.35:0)+direction*push,-1100,1100),
+      y:clamp(Math.max(airborne?this.vel.y*.28:0,0)+lift+clamp(vy*.13,-65,110),210,600)};
+    this.blendFrom=this.pose;this.blendStart=this.now-.13;
+    this.state={type:'air'};
+    this.#sound('punch',.75+.2*mass);
+    return true;
   }
 
   dragEnded(v) {
@@ -709,6 +746,30 @@ export class MascotController {
         this.pos = frame.pos;
         if (el >= CHASE_END) this.#endScene(4);
         return frame.pose;
+      }
+      case 'snowDive': {
+        if (!sc.hit && !sc.valid()) { this.#endScene(); return Animator.idle(t,base); }
+        const plan=sc.plan;
+        const contactFrame=!sc.hit && el>=SNOW_HIT;
+        const phase=contactFrame?SNOW_HIT:el;
+        this.pos.x=divePosition(plan,phase)-Config.spritePad-60*Config.spriteScale;
+        if(el<SNOW_LAUNCH){
+          this.walkPhase=Math.abs(divePosition(plan,phase)-plan.start)*.073; this.#stepSounds(.75);
+        }
+        if(!sc.launched && el>=SNOW_LAUNCH){sc.launched=true;this.#sound('swish',.65);}
+        if(contactFrame) {
+          sc.hit=true;sc.trailAt=plan.hit;
+          if(sc.strike(sc.dir))this.#sound('land',.9);
+        }
+        if(sc.hit && el<SNOW_SLIDE_END){
+          const center=divePosition(plan,phase);
+          while((center-sc.trailAt)*sc.dir>=10){
+            sc.trailAt+=sc.dir*10;
+            this.env.overlay.snowTrail?.(sc.trailAt,sc.dir);
+          }
+        }
+        if(el>=SNOW_END)this.#endScene();
+        return snowDivePose(phase,sc.dir,base,plan.angle,plan.run);
       }
       case 'peek':
         if (!sc.spoke && el >= Stunts.PEEK_STARTLE) { sc.spoke = true; this.#sound('boing'); this.#say('folderPeek'); }

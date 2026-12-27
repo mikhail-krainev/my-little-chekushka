@@ -1,7 +1,6 @@
 'use strict';
 // The update banner: a small card in the top-right corner of the main display, above every window.
 const path = require('node:path');
-const { BrowserWindow, ipcMain, screen } = require('electron');
 
 const WIDTH = 360;
 const HEIGHT = 130;                // until the page reports its own height
@@ -12,7 +11,9 @@ const ACTIONS = new Set(['install', 'later', 'openPage']);
 
 class UpdateBanner {
   /** @param onAction (action) => void for 'install' | 'later' | 'openPage' */
-  constructor(onAction) {
+  constructor(onAction, { BrowserWindow, ipcMain, screen } = require('electron')) {
+    this.BrowserWindow = BrowserWindow;
+    this.screen = screen;
     this.onAction = onAction;
     this.window = null;
     this.state = null;
@@ -39,27 +40,35 @@ class UpdateBanner {
   }
 
   hide() {
-    this.window?.hide();
+    const win = this.window;
+    this.window = null;
+    win?.destroy(); // Hidden WebContents would otherwise retain a renderer until the mascot quits.
   }
 
   #create() {
-    this.window = new BrowserWindow({
+    this.height = HEIGHT;
+    const win = this.window = new this.BrowserWindow({
       width: WIDTH, height: HEIGHT, show: false, frame: false, transparent: true, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
       backgroundColor: '#00000000',
       webPreferences: { preload: path.join(__dirname, 'banner-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
-    this.window.setAlwaysOnTop(true, 'pop-up-menu');
-    this.window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    this.window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    this.window.webContents.on('will-navigate', (event) => event.preventDefault());
-    this.window.once('ready-to-show', () => { this.#place(); this.window.showInactive(); });
-    this.window.on('closed', () => { this.window = null; });
-    this.window.loadFile(path.join(__dirname, 'banner.html'));
+    win.setAlwaysOnTop(true, 'pop-up-menu');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.once('ready-to-show', () => {
+      if (this.window === win) { this.#place(); win.showInactive(); }
+    });
+    win.on('closed', () => { if (this.window === win) this.window = null; });
+    win.loadFile(path.join(__dirname, 'banner.html')).catch(err => {
+      // A dismissal during navigation aborts the obsolete load; genuine errors still need reporting.
+      if (this.window === win) console.error('update banner failed to load:', err.message);
+    });
   }
 
   #place() {
-    const area = screen.getPrimaryDisplay().workArea;
+    const area = this.screen.getPrimaryDisplay().workArea;
     this.window.setBounds({ x: area.x + area.width - WIDTH - MARGIN, y: area.y + MARGIN, width: WIDTH, height: this.height });
   }
 }

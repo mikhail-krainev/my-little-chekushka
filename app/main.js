@@ -104,11 +104,13 @@ function startCursorFeed() {
     const p = screen.getCursorScreenPoint(), b = currentDisplay.bounds;
     const x = p.x - b.x, y = b.height - (p.y - b.y);
     const moved = x !== lastX || y !== lastY;
+    // A common timestamp lets the renderer discard a delayed global sample after newer local pointer motion.
+    const at = performance.timeOrigin + performance.now();
     if (!buttonReadFailed) {
       try {
         const down = isLeftDown(screen);
         folderDrag?.update(p, down);
-        if (down !== lastDown || moved) win.webContents.send('left-button', down);
+        if (down !== lastDown) win.webContents.send('left-button', { down, x, y, at });
         lastDown = down;
       } catch (err) {
         buttonReadFailed = true;
@@ -119,7 +121,7 @@ function startCursorFeed() {
     if (!moved) return;
     lastX = x;
     lastY = y;
-    win.webContents.send('cursor', { x, y });
+    win.webContents.send('cursor', { x, y, at });
   }, CURSOR_POLL_MS);
 }
 
@@ -155,6 +157,9 @@ const sendTrigger = (kind) => win?.webContents.send('trigger', kind);
 
 function setSwitch(name, value) {
   settings.set(name, value);
+  if (name === 'peekFolders' && folderWindows) {
+    if (value) folderWindows.start(); else folderWindows.stop();
+  }
   win?.webContents.send('settings', settings.all());
   refreshMenu();
 }
@@ -214,7 +219,7 @@ function startDesktop() {
     const topLeft = toLayer({ x: rect.x, y: rect.y });
     win.webContents.send('folder-opened', { x: topLeft.x, y: topLeft.y - rect.height, width: rect.width, height: rect.height });
   });
-  folderWindows.start();
+  if (settings.get('peekFolders')) folderWindows.start();
 }
 
 async function listFolders() {

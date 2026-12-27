@@ -22,6 +22,26 @@ const BURN = { char: rgb(0.10, 0.08, 0.07), scorch: rgb(0.32, 0.20, 0.11), singe
 /** Pre-rendered pictures for things that keep their look (smoke clouds, burns), keyed by the world object. */
 const sprites = new WeakMap();
 
+// Keep the last pixels only when every object on this layer has stopped changing.
+// Identity and order matter: a replacement or a different z-order must still repaint.
+const sameObjects = (saved, current) => saved?.length === current.length && current.every((o, i) => saved[i] === o);
+export class GlassPaintGate {
+  shards = [];
+  burns = [];
+  needsPaint(w) {
+    if (w.bottles.length || w.droplets.length || w.spits.length || w.splats.length || w.junk.length
+        || w.shards.some(s => !s.isResting || shardAlpha(s) !== 1)
+        || w.burns.some(b => burnGlow(b) > 0 || burnAlpha(b) !== 1)) {
+      this.shards = this.burns = null;
+      return true;
+    }
+    if (sameObjects(this.shards, w.shards) && sameObjects(this.burns, w.burns)) return false;
+    this.shards = w.shards.slice();
+    this.burns = w.burns.slice();
+    return true;
+  }
+}
+
 export function drawWorld(ctx, world) {
   ctx.save();
   for (const b of world.burns) drawBurn(ctx, b);

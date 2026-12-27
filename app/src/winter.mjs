@@ -1,174 +1,91 @@
-import { clamp, rand } from './geometry.mjs';
+import { rand } from './geometry.mjs';
+import { Snowbank, CELL, STRIP, FLOOR, crown, figureScale } from './snowbank.mjs';
+export { Snowbank } from './snowbank.mjs';
 
-const CELL = 4;
-const STRIP = 60;
-const MAX_POWDER = 48;
-const ROLL_DISTANCE = 240;
-
-// A footprint stays packed until it fills back in. No spring or lateral flow.
-const manScale = m => Math.min(1, m.life / 3, (45 - m.life) * 3);
-export class Snowbank {
-  constructor(width) {
-    this.width = width;
-    this.base = Float32Array.from({ length: Math.ceil(width / CELL) + 1 }, (_, i) =>
-      Math.round(8 + 1.7 * Math.sin(i * .15) + 1.4 * Math.sin(i * .053) + .8 * Math.sin(i * 2.71)));
-    this.depth = this.base.slice();
-    this.tracks = new Map();
-    this.contacts = new Map();
-    this.powder = [];
-    this.men = [];
-    this.ball = null;
-    this.time = 0;
-    this.left = 0;
-    this.right = width;
+// Palette-cut little globes, lit from the same upper left as the drift. Cache one
+// sprite per rounded radius; only their two blue ice flecks rotate while rolling.
+const globes = new Map();
+function globe(r) {
+  r = Math.round(r);
+  if (globes.has(r)) return globes.get(r);
+  const c = new OffscreenCanvas(2*r+1, 2*r+1), g = c.getContext('2d');
+  const colors=['#7899b8','#9ab9d4','#b9d4e9','#d6e9f6','#eaf6ff','#fbfeff'];
+  for (let j=-r;j<=r;j++) for (let i=-r;i<=r;i++) {
+    const d=(i*i+j*j)/(r*r);
+    if(d>1) continue;
+    const light=(-.41*i-.6*j)/r + .69*Math.sqrt(1-d);
+    let shade=d>.94?1:Math.floor((light+.47)*4.05);
+    if((i*17+j*29)%23===0 && d<.84) shade++;
+    g.fillStyle=colors[Math.max(0,Math.min(5,shade))]; g.fillRect(i+r,j+r,1,1);
   }
+  globes.set(r,c);
+  return c;
+}
 
-  mark(x, radius) {
-    this.left = Math.min(this.left, Math.floor(x - radius));
-    this.right = Math.max(this.right, Math.ceil(x + radius));
-  }
-
-  hit(x, y) {
-    if (y <= 5 || y > 47 || y <= this.depth[Math.round(x / CELL)]) return;
-    return this.men.find(m => {
-      const dx = Math.abs(x - m.x), h = (y - 5) / manScale(m);
-      return dx ** 2 + (h - 10) ** 2 <= 144 || dx ** 2 + (h - 25) ** 2 <= 81
-        || (dx <= 6 && h >= 32 && h <= 38) || dx ** 2 + (h - 39) ** 2 <= 9;
-    });
-  }
-
-  breakAt(x, y) {
-    const m = this.hit(x, y);
-    if (!m) return false;
-    this.men.splice(this.men.indexOf(m), 1);
-    this.mark(m.x, 14);
-    for (let i = 0; i < 18; i++) {
-      if (this.powder.length >= MAX_POWDER) this.mark(this.powder.shift().x, 7);
-      this.powder.push({ x: m.x + rand(-7, 7), y: 5 + rand(7, 35) * manScale(m),
-        vx: rand(-78, 78), vy: rand(12, 72), size: i % 4 + 2,
-        color: i < 3 ? '#ba3042' : i % 2 ? '#fff' : '#cce4fa' });
-    }
-    return true;
-  }
-
-  press(id, x, y, radius) {
-    if (y > 4 || x < -radius || x > this.width + radius) {
-      this.contacts.delete(id);
-      return;
-    }
-    const last = this.contacts.get(id);
-    const boot = id === 'left' || id === 'right';
-    // Plant each boot once per stride. Sliding guests compress successive patches.
-    if (last !== undefined && Math.abs(last.x - x) < (boot ? 42 : CELL)) return;
-    const centre = Math.round(x / CELL);
-    const r = Math.ceil(radius / CELL);
-    this.contacts.set(id, { x: centre * CELL, radius: r * CELL });
-    let loose = 0;
-    for (let i = Math.max(0, centre - r); i <= Math.min(this.depth.length - 1, centre + r); i++) {
-      const inset = Math.abs(i - centre);
-      const packed = Math.max(2, this.base[i] - (inset === r ? 1 : inset === r-1 ? 3 : 4));
-      loose += Math.max(0, this.depth[i] - packed);
-      this.depth[i] = Math.min(this.depth[i], packed);
-      this.tracks.set(i, this.time + 4 + (i % 5) * .17);
-    }
-    if (!loose) return;
-    this.mark(x, radius + CELL * 2);
-    if (loose < 6 || id === 'cursor') return;
-    for (const sign of [-1, 1]) {
-      if (this.powder.length >= MAX_POWDER) break;
-      this.powder.push({ x: x + sign * radius, y: 7, vx: sign * rand(9, 29), vy: rand(28, 48) });
-    }
-  }
-
-  roll(x, y) {
-    const last = this.pointer;
-    this.pointer = y >= 0 && y <= 16 && x >= 0 && x <= this.width ? x : undefined;
-    if (this.pointer === undefined || last === undefined) return;
-    const dx = x - last;
-    if (!dx || Math.abs(dx) > 95) return;
-    if (!this.ball && this.men.some(m => Math.abs(m.x - x) < 16)) return;
-    if (this.ball) this.mark(this.ball.x, 14);
-    if (!this.ball || Math.abs(this.ball.x - last) > 26) this.ball = { travel: 0, angle: 0 };
-    const b = this.ball;
-    b.x = clamp(x, 14, this.width - 14);
-    this.mark(b.x, 14);
-    b.travel += Math.abs(dx);
-    b.angle += dx / 10;
-    b.life = 6;
-    for (let j = 0; j < Math.abs(dx); j += CELL) this.press('cursor', last + Math.sign(dx) * j, 1, 7);
-    if (b.travel >= ROLL_DISTANCE && this.men.every(m => Math.abs(m.x - b.x) > 33)) {
-      if (this.men.length >= 5) this.mark(this.men.shift().x, 14);
-      this.men.push({ x: b.x, life: 45 });
-      this.ball = null;
-    }
-  }
-
-  step(dt) {
-    this.time += dt;
-    if (this.tracks.size && this.time >= (this.nextFill ?? 0)) {
-      this.nextFill = this.time + .25;
-      for (const [i, due] of this.tracks) {
-        if (due > this.time) continue;
-        const x = i * CELL;
-        let covered = false;
-        for (const [id, at] of this.contacts) {
-          if (id !== 'cursor' && Math.abs(at.x - x) <= at.radius) covered = true;
-        }
-        if (covered) continue;
-        this.depth[i] += Math.sign(this.base[i] - this.depth[i]);
-        this.mark(x, CELL);
-        if (this.depth[i] === this.base[i]) this.tracks.delete(i);
-        else this.tracks.set(i, this.time + .75);
-      }
-    }
-    for (let i = this.powder.length - 1; i >= 0; i--) {
-      const p = this.powder[i];
-      this.mark(p.x, 7);
-      p.vy -= 280 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      this.mark(p.x, 7);
-      if (p.y < 4) this.powder.splice(i, 1);
-    }
-    if (this.ball && (this.ball.life -= dt) <= 1) {
-      this.mark(this.ball.x, 14);
-      if (this.ball.life <= 0) this.ball = null;
-    }
-    for (let i = this.men.length - 1; i >= 0; i--) {
-      const m = this.men[i], scale = manScale(m);
-      m.life -= dt;
-      if (scale !== manScale(m)) this.mark(m.x, 14);
-      if (m.life <= 0) this.men.splice(i, 1);
-    }
+function drawBall(ctx,x,y,l) {
+  const r=Math.round(l.r);
+  ctx.drawImage(globe(r),Math.round(x)-r,Math.round(y)-r);
+  for(let i=0;i<3;i++) {
+    const a=l.angle+i*2.37, px=Math.round(x+Math.sin(a)*r*.67), py=Math.round(y+Math.cos(a)*r*.51);
+    ctx.fillStyle=i?'#b8d3e7':'#fff'; ctx.fillRect(px,py,i?2:3,1);
   }
 }
 
-function ball(ctx, x, y, r) {
-  for (const [offset, color] of [[0,'#92afcc'], [1,'#d4ebff'], [2,'#fbfeff']]) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(x - offset * .55, y - offset, r - offset * 1.25, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-}
-
-function snowman(ctx, m) {
+function figure(ctx,s) {
   ctx.save();
-  ctx.translate(m.x, STRIP - 5);
-  ctx.scale(1, manScale(m));
-  ball(ctx, 0, -10, 12);
-  ball(ctx, 0, -25, 9);
-  ctx.fillStyle = '#b0293d';
-  ctx.fillRect(-8, -33, 16, 4);
-  ctx.fillRect(-6, -38, 12, 5);
-  ctx.fillRect(-8, -21, 16, 3);
-  ctx.fillRect(4, -19, 3, 7);
-  ctx.fillStyle = '#29364c';
-  for (const x of [-4, 2]) ctx.fillRect(x, -28, 2, 2);
-  for (const y of [-15, -10]) ctx.fillRect(-1, y, 2, 2);
-  ctx.fillStyle = '#ff8736';
-  ctx.fillRect(-7, -25, 7, 2);
-  ball(ctx, 0, -39, 3);
+  ctx.translate(s.x,STRIP-FLOOR);
+  ctx.scale(1,figureScale(s));
+  for(const l of s.layers) drawBall(ctx,0,FLOOR-l.y,l);
+  if(s.layers.length>=2) {
+    const l=s.layers.at(-1), r=l.r, h=FLOOR-l.y;
+    ctx.translate(0,h);
+    const rect=(x,y,w,b,color)=>{
+      ctx.fillStyle=color;
+      ctx.fillRect(Math.round(x*r),Math.round(y*r),Math.max(1,Math.round(w*r)),Math.max(1,Math.round(b*r)));
+    };
+    // Folded red wool cap, frosted brim and pompom. Faces remain legible on tiny heads.
+    rect(-.63,-1.48,1.26,.53,'#9a2845'); rect(-.48,-1.48,.72,.48,'#d24855');
+    rect(-.94,-.98,1.88,.25,'#993147'); rect(-.85,-.98,1.65,.12,'#fa9a91');
+    drawBall(ctx,.34*r,-1.51*r,{r:Math.max(2,r*.22),angle:0});
+    rect(-.84,.55,1.69,.25,'#a72b44'); rect(-.73,.53,1.44,.12,'#df5661');
+    rect(.4,.7,.27,.73,'#b6354a'); rect(.39,1.21,.29,.13,'#f38c80');
+    rect(-.47,-.35,.18,.21,'#33455b'); rect(.14,-.35,.18,.21,'#33455b');
+    rect(-.55,-.09,.37,.21,'#db7135'); rect(-1.16,-.08,.75,.13,'#f7a849');
+    for(const a of [-.19,.12,.38]) rect(a,.19-Math.abs(a)*.19,.13,.13,'#52677a');
+    const body=s.layers.at(-2);
+    for(const f of [.02,.56]) rect(-.07,(l.y-body.y+body.r*f)/r,.19,.19,'#4d627a');
+  }
+  ctx.restore();
+}
+
+function paintDebris(ctx,p,baseY=STRIP,offsetX=0) {
+  if (!p.kind) {
+    ctx.fillStyle=p.color??'#fff';
+    ctx.fillRect(Math.round(p.x+offsetX),baseY-Math.round(p.y),Math.round(p.size??2),Math.round(p.size??2));
+    return;
+  }
+  ctx.save();
+  ctx.translate(Math.round(p.x+offsetX),baseY-Math.round(p.y));
+  ctx.rotate(p.angle);
+  ctx.globalAlpha=Math.min(1,p.life*5);
+  const s=Math.round(p.size), k=Math.max(1,Math.round(s*.24));
+  if(p.kind==='hat') {
+    ctx.fillStyle='#8e2a43';ctx.fillRect(-s,-k,s*2,k*2);ctx.fillRect(-s*.62,-s,s*1.24,s-k);
+    ctx.fillStyle='#da505a';ctx.fillRect(-s*.52,-s,s*.65,s-k);
+    ctx.fillStyle='#f9a79f';ctx.fillRect(-s+1,-k,s*2-2,1);
+    ctx.fillStyle='#b4d1e7';ctx.fillRect(s*.18,-s-k,k*2,k*2);
+    ctx.fillStyle='#f8fdff';ctx.fillRect(s*.18,-s-k,k,k);
+  }else if(p.kind==='scarf') {
+    ctx.fillStyle='#9a344a';ctx.fillRect(-s,-k,s*2,k*2);ctx.fillRect(s-k,-k,k,s);
+    ctx.fillStyle='#e26867';ctx.fillRect(-s,-k,s*2,1);
+    ctx.fillStyle='#f2a79c';ctx.fillRect(s-k,s-k,k,1);
+  }else{
+    // Cut facets rather than identical circles, with a blue under-edge.
+    ctx.fillStyle='#91b6d4';ctx.fillRect(-s*.55,-s*.22,s*1.1,s*.66);
+    ctx.fillStyle='#c7def0';ctx.fillRect(-s*.32,-s*.52,s*.74,s*.84);
+    ctx.fillStyle='#f6fcff';ctx.fillRect(-s*.44,-s*.39,s*.76,s*.53);
+    ctx.fillStyle='#fff';ctx.fillRect(-s*.28,-s*.39,Math.max(1,k),1);
+  }
   ctx.restore();
 }
 
@@ -182,16 +99,20 @@ function paintBank(ctx, bank, terrain, painted) {
   ctx.rect(left, 0, right - left, STRIP);
   ctx.clip();
   ctx.clearRect(left, 0, right - left, STRIP);
-  for (const m of bank.men) snowman(ctx, m);
-  const b = bank.ball;
-  if (b) {
-    const r = 4 + 8 * Math.min(1, b.travel / ROLL_DISTANCE);
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, b.life);
-    ctx.translate(b.x, STRIP - r - 4);
-    ctx.rotate(b.angle);
-    ball(ctx, 0, 0, r);
-    ctx.restore();
+  ctx.imageSmoothingEnabled=false;
+  for (const m of bank.men) {
+    const r=m.layers[0].r+8;
+    if(m.x+r>=left && m.x-r<=right) figure(ctx,m);
+  }
+  const b=bank.ball;
+  if(b) drawBall(ctx,b.x,STRIP-FLOOR-b.r,b);
+  const h=bank.held;
+  if(h) {
+    if(h.target) {
+      const cy=STRIP-crown(h.target)-.68*h.r;
+      ctx.save(); ctx.strokeStyle='#82bace'; ctx.lineWidth=2; ctx.setLineDash([3,3]);
+      ctx.beginPath(); ctx.arc(h.target.x,cy,h.r+1,0,Math.PI*2); ctx.stroke(); ctx.restore();
+    }
   }
   // Stepped, grainy edge with darker compressed patches.
   for (let i = Math.floor(left / CELL); i * CELL < right; i++) {
@@ -210,10 +131,7 @@ function paintBank(ctx, bank, terrain, painted) {
     if (i % 3 && h > 5) terrain.fillRect(x + i % 4, STRIP - 3, 1, 1);
   }
   ctx.drawImage(terrain.canvas, 0, STRIP - 14);
-  for (const p of bank.powder) {
-    ctx.fillStyle = p.color ?? '#fff';
-    ctx.fillRect(Math.round(p.x), STRIP - Math.round(p.y), p.size ?? 2, p.size ?? 2);
-  }
+  for (const p of bank.powder) if(!p.air)paintDebris(ctx,p);
   ctx.restore();
 }
 
@@ -265,7 +183,7 @@ export class Winter {
     this.left = work.minX;
     this.top = height - work.maxY;
     this.bottom = height - work.minY;
-    this.bank = new Snowbank(width);
+    this.bank = new Snowbank(width,work.maxY-work.minY);
     // Cache the granular edge separately from moving snowballs and powder.
     this.terrain = new OffscreenCanvas(width, 14).getContext('2d');
     this.terrain.translate(0, 14 - STRIP);
@@ -273,7 +191,7 @@ export class Winter {
     this.ground = strip('snow', this.left, this.bottom - STRIP, width, STRIP);
     this.wire = strip('lights', this.left, this.top, width, 28);
     this.flakes = [];
-    this.nextFlurry = this.nextLight = this.nextStep = 0;
+    this.nextFlurry = this.nextLight = 0;
   }
 
   dispose() {
@@ -281,7 +199,7 @@ export class Winter {
     this.wire.canvas.remove();
   }
 
-  update(now, cursor, contacts) {
+  update(now, cursor, contacts,target) {
     const bank = this.bank;
     if (now >= this.nextLight) {
       lights(this.wire, bank.width, now);
@@ -290,12 +208,12 @@ export class Winter {
     const dt = Math.min(.05, now - (this.last ?? now));
     this.last = now;
     if (cursor) bank.roll(cursor.x - this.left, cursor.y);
-    else bank.pointer = undefined;
+    else if (!bank.held) bank.clearRoll();
     bank.contacts.forEach((_, id) => {
       if (!contacts.some(c => c.id === id)) bank.contacts.delete(id);
     });
     for (const { id, x, y, radius } of contacts) bank.press(id, x - this.left, y, radius);
-    bank.step(dt);
+    bank.step(dt,target);
     if (bank.left < bank.right) paintBank(this.ground, bank, this.terrain, this.painted);
 
     if (now >= this.nextFlurry) {
@@ -317,7 +235,7 @@ export class Winter {
       }
       const cell = Math.round(f.x / CELL);
       if (f.y >= this.bottom - this.top - bank.depth[cell]) {
-        if (bank.depth[cell] < bank.base[cell]) {
+        if (bank.depth[cell] < bank.base[cell] && !bank.covered(cell * CELL)) {
           bank.depth[cell]++;
           bank.mark(cell * CELL, CELL);
         }
@@ -326,6 +244,22 @@ export class Winter {
     }
   }
 
+  // Reuse the existing retina-aware mascot layer and its small dirty rects.
+  // The tall flight path needs no extra full-screen surface.
+  drawAir(ctx,dirty) {
+    const draw=b=>{
+      const x=b.x+this.left,y=this.bottom-b.y,r=Math.ceil(b.r)+4;
+      drawBall(ctx,x,y,b);
+      dirty.push({x:x-r,y:y-r,w:2*r+1,h:2*r+1});
+    };
+    for(const b of this.bank.flying)draw(b);
+    if(this.bank.held)draw(this.bank.held);
+    for(const p of this.bank.powder)if(p.air){
+      paintDebris(ctx,p,this.bottom,this.left);
+      const x=p.x+this.left,y=this.bottom-p.y,r=Math.ceil(p.size*1.55)+4;
+      dirty.push({x:x-r,y:y-r,w:2*r+1,h:2*r+1});
+    }
+  }
   drawFlakes(ctx, dirty) {
     ctx.fillStyle = '#faffffca';
     for (const f of this.flakes) {

@@ -118,6 +118,8 @@ export class ShatterWorld {
 
   step(dtRaw) {
     const dt = Math.min(dtRaw, 1 / 30);
+    this.chimeDelay = Math.max(0, this.chimeDelay - dt);
+    if (this.isEmpty) return;
     this.#stepBottles(dt);
     this.#stepShards(dt);
     this.#stepDroplets(dt);
@@ -252,7 +254,6 @@ export class ShatterWorld {
   }
 
   #stepShards(dt) {
-    this.chimeDelay -= dt;
     for (const s of this.shards) {
       s.age += dt;
       if (s.isResting) continue;

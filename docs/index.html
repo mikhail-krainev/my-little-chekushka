@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Чекушка-Мелл</title>
+  <link rel="icon" href="./mascot/chekushka.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./mascot.mjs"></script>
+  <script type="module" src="./fog.mjs"></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <img src="./backgrounds/cars.webp" alt="" fetchpriority="high">
+    <div class="towers">
+      <img src="./backgrounds/towers.webp" alt="">
+      <canvas width="1672" height="941"></canvas>
+    </div>
+    <div class="hammam">
+      <img src="./backgrounds/mosaic.webp" alt="">
+      <span class="guest dod"></span>
+      <span class="guest pradod"></span>
+      <span class="guest ch"></span>
+      <span class="guest drun"></span>
+    </div>
+    <img src="./backgrounds/arches.webp" alt="">
+  </div>
+  <header class="site-header">
+    <a class="download-link" href="https://github.com/mikhail-krainev/my-little-chekushka/releases/latest"
+       aria-label="ОТБУРМАЛДИТЬ — скачать приложение на GitHub">
+      <span class="download-label">ОТБУРМАЛДИТЬ</span>
+      <span class="download-dust" aria-hidden="true"></span>
+    </a>
+  </header>
+  <main>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <!-- Trace in the original 332 × 504 sprite coordinates. -->
+      <clipPath id="mascot-outline" clipPathUnits="objectBoundingBox">
+        <path transform="scale(.0030120482 .001984127)" d="
+          M 140 36 Q 140 7 180 7 H 195 Q 206 7 206 24
+          V 36 C 206 42 210 42 210 50 V 91
+          C 210 101 252 116 257 157 Q 262 179 262 195
+          V 266 C 262 277 266 278 266 288 V 311
+          C 266 319 306 363 306 380 Q 306 390 299 398
+          C 304 412 301 421 305 433 L 310 463
+          Q 311 486 296 493 C 290 495 301 475 294 472
+          C 289 470 285 487 286 473 L 287 441
+          Q 286 428 274 404 L 266 408 V 491 Q 266 504 252 504
+          H 89 Q 74 504 74 491 V 415 L 52 405
+          Q 39 435 49 471 C 52 488 46 483 42 476
+          C 35 468 32 480 37 493 Q 40 501 30 493
+          Q 17 485 18 467 C 17 440 23 430 22 392
+          Q 12 385 16 377 Q 36 340 66 306
+          Q 74 302 74 294 C 74 273 78 274 78 262 V 194
+          Q 78 157 91 131 C 105 110 142 96 142 84
+          Q 138 77 138 70 V 48 Q 138 42 140 36 Z"/>
+      </clipPath>
+    </svg>
+    <button class="mascot" type="button" aria-label="Поздороваться с Чекушкой-Меллом">
+      <span class="portrait">
+        <img src="./mascot/chekushka.png" width="332" height="504" alt="" draggable="false">
+        <canvas class="face" width="332" height="504" aria-hidden="true"></canvas>
+      </span>
+    </button>
+    <small class="copyright">© mob 2026</small>
+    <audio preload="auto" src="./mascot/privet.mp3"></audio>
+  </main>
+</body>
+</html>
